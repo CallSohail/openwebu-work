@@ -26,6 +26,7 @@ filters/
 | Filter | Version | Changelog | Purpose |
 | --- | --- | --- | --- |
 | [Excalidraw Whiteboard](excalidraw-whiteboard/) | 1.0.0 | [CHANGELOG](excalidraw-whiteboard/CHANGELOG.md) | A shared Excalidraw whiteboard per chat in the Artifacts panel: the model draws, you edit, both stay in sync; Mermaid, images, undo, read-only viewers |
+| [User Cards](user-cards/) | 1.0.0 | [CHANGELOG](user-cards/CHANGELOG.md) | People as cards (name, email, role, @mention) for the built-in Users tool, toggled from the chat's + menu |
 | [Rich Responses](rich-responses/) | 1.0.1 | [CHANGELOG](rich-responses/CHANGELOG.md) | ChatGPT-style streamed answers: intent-aware structure, live heading icons, callouts, tables and diagrams |
 | [Rich Visuals](rich-visuals/) | 1.1.0 | [CHANGELOG](rich-visuals/CHANGELOG.md) | Real icons and better visuals for Open WebUI 0.13.4's built-in Visualization; skips greetings, emits no events |
 | [Study Mode](study-mode/) | 1.1.0 | [CHANGELOG](study-mode/CHANGELOG.md) | Adaptive tutoring and interactive learning for existing models |
