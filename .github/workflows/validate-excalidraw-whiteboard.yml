@@ -1,0 +1,45 @@
+name: Validate Excalidraw Whiteboard
+
+on:
+  push:
+    paths:
+      - "functions/filters/excalidraw-whiteboard/**"
+      - ".github/workflows/validate-excalidraw-whiteboard.yml"
+  pull_request:
+    paths:
+      - "functions/filters/excalidraw-whiteboard/**"
+      - ".github/workflows/validate-excalidraw-whiteboard.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: functions/filters/excalidraw-whiteboard
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: whiteboard
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: python -m pip install "pydantic>=2,<3" "sqlalchemy[asyncio]>=2" aiosqlite asyncpg pytest
+      - run: python -m py_compile excalidraw_whiteboard.py tests/seed.py tests/fake_model.py
+      - run: node --check tests/e2e.mjs && node --check self-host/localize.mjs
+      - run: python -m pytest -q tests/test_excalidraw_whiteboard.py
+        env:
+          WB_PG_URL: postgresql+asyncpg://postgres:whiteboard@127.0.0.1:5432/postgres

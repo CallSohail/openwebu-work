@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" font-family="Inter, Segoe UI, system-ui, sans-serif">
+  <title>Excalidraw Whiteboard architecture</title>
+  <desc>The model calls the whiteboard tool, which writes the drawing into the chat with a version check. The filter adds the editor to the reply. The editor in the Artifacts panel loads, saves and polls through the function's routes, and images go to Open WebUI's file storage.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#4a6cf7"/></marker>
+    <marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#c07d10"/></marker>
+    <style>
+      .t{font-size:17px;font-weight:700;fill:#1d1d1f}.s{font-size:13px;fill:#55555a}.h{font-size:13px;font-weight:700;letter-spacing:1.2px;fill:#6b6b70}
+      .b{fill:#fff;stroke:#d4d4d8;stroke-width:1.5}.p{fill:none;stroke:#c8c8cc;stroke-width:1.5;stroke-dasharray:6 6}
+      .l{stroke:#4a6cf7;stroke-width:2;fill:none;marker-end:url(#a)}.lo{stroke:#c07d10;stroke-width:2;fill:none;marker-end:url(#o)}
+      .al{font-size:12.5px;fill:#4a6cf7;font-weight:600}.ao{font-size:12.5px;fill:#a86a08;font-weight:600}
+    </style>
+  </defs>
+  <rect width="1200" height="760" fill="#f7f7f5"/>
+  <text x="32" y="44" style="font-size:26px;font-weight:800;fill:#1d1d1f">Excalidraw Whiteboard</text>
+  <text x="32" y="70" class="s" style="font-size:14px">One file: a global Filter that serves the editor and keeps a companion Tool installed.</text>
+
+  <rect class="p" x="20" y="92" width="560" height="648" rx="14"/><text x="42" y="120" class="h">OPEN WEBUI SERVER</text>
+  <rect class="p" x="620" y="92" width="560" height="648" rx="14"/><text x="642" y="120" class="h">ARTIFACTS PANEL (BROWSER)</text>
+
+  <rect class="b" x="44" y="138" width="512" height="92" rx="10"/>
+  <text x="64" y="166" class="t">Tool: excalidraw_whiteboard</text>
+  <text x="64" y="190" class="s">show · read · update · replace · delete_from · add_mermaid · undo</text>
+  <text x="64" y="211" class="s">Checks every element; changes may name only the fields they change.</text>
+
+  <rect class="b" x="44" y="262" width="512" height="118" rx="10"/>
+  <text x="64" y="290" class="t">chat.meta["excalidraw_whiteboard"]</text>
+  <text x="64" y="314" class="s">{version, elements, written, files, pending}. Written in place with a</text>
+  <text x="64" y="334" class="s">compare-and-swap on version: two tabs, the model and several workers</text>
+  <text x="64" y="354" class="s">never overwrite each other. Undo steps sit in a key of their own.</text>
+
+  <rect class="b" x="44" y="412" width="512" height="80" rx="10"/>
+  <text x="64" y="440" class="t">Filter outlet</text>
+  <text x="64" y="464" class="s">A reply in which the tool ran gets the editor, once per chat.</text>
+
+  <rect class="b" x="44" y="524" width="512" height="100" rx="10"/>
+  <text x="64" y="552" class="t">Routes under /excalidraw-whiteboard</text>
+  <text x="64" y="576" class="s">view (session + chat access) · token · api/scene · api/files · assets</text>
+  <text x="64" y="597" class="s">Short-lived token per chat, person and mode; access re-checked every 30 s.</text>
+
+  <rect class="b" x="44" y="656" width="250" height="66" rx="10"/>
+  <text x="64" y="684" class="t">File storage</text>
+  <text x="64" y="705" class="s">Images (local, S3, GCS, Azure)</text>
+  <rect class="b" x="306" y="656" width="250" height="66" rx="10"/>
+  <text x="326" y="684" class="t">Event sink</text>
+  <text x="326" y="705" class="s">Tool in step · chat deleted → images</text>
+
+  <path class="l" d="M300 230 V260"/>
+  <path class="l" d="M300 380 V410"/>
+  <path class="l" d="M300 624 V654"/>
+
+  <rect class="b" x="644" y="138" width="512" height="100" rx="10"/>
+  <text x="664" y="166" class="t">Editor page</text>
+  <text x="664" y="190" class="s">Excalidraw, React and the Mermaid converter: from the server itself,</text>
+  <text x="664" y="211" class="s">your own URL, or esm.sh. Strict CSP with a nonce; Open WebUI's theme.</text>
+
+  <rect class="b" x="644" y="270" width="512" height="122" rx="10"/>
+  <text x="664" y="298" class="t">Sync</text>
+  <text x="664" y="322" class="s">Saves 0.7 s after an edit, from the version it shows. A save made</text>
+  <text x="664" y="342" class="s">from an older version is merged with what changed since. Polls the</text>
+  <text x="664" y="362" class="s">version every 1.5 s (10 s in a hidden tab); retries when back online.</text>
+
+  <rect class="b" x="644" y="424" width="512" height="100" rx="10"/>
+  <text x="664" y="452" class="t">Repair and convert</text>
+  <text x="664" y="476" class="s">Model skeletons → Excalidraw elements, measured once fonts load.</text>
+  <text x="664" y="497" class="s">Mermaid → editable shapes; errors go back for the model to read.</text>
+
+  <rect class="b" x="644" y="556" width="512" height="80" rx="10"/>
+  <text x="664" y="584" class="t">Status, read-only, images</text>
+  <text x="664" y="608" class="s">Saved · Offline · Read only. Pasted images upload once, load on demand.</text>
+
+  <path class="l" d="M900 238 V268"/>
+  <path class="l" d="M900 392 V422"/>
+  <path class="l" d="M900 524 V554"/>
+
+  <path class="lo" d="M556 452 C 600 452, 600 188, 642 188"/>
+  <text x="560" y="300" class="ao">opens</text>
+  <path class="l" d="M642 330 C 600 330, 600 574, 558 574"/>
+  <text x="552" y="514" class="al" text-anchor="end">load · save · poll</text>
+</svg>
