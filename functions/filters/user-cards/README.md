@@ -1,8 +1,8 @@
 # User Cards for Open WebUI
 
-Shows people as cards under the answer: initials, name, email (click to write), role and `@mention` token. It works with Open WebUI's built-in **Users** tool (`search_users`): ask "who is Marie?" or "find the people in the design team" and every person the model found appears as a card. Ask "what's my email?" and your own card appears.
+Shows people as contact cards with the answer: initials, name, email, and **Email** and **Copy** buttons. It works with Open WebUI's built-in **Users** tool (`search_users`): ask "who is Marie?" or "find the people in the design team" and every person the model found appears as a card. Ask "what's my email?" and your own card appears.
 
-Version 1.0.0. Filter Function. Requires Open WebUI 0.13.0 or later.
+Version 1.1.0. Filter Function. Requires Open WebUI 0.13.0 or later.
 
 ## Install
 
@@ -29,4 +29,4 @@ Version 1.0.0. Filter Function. Requires Open WebUI 0.13.0 or later.
 
 ## Privacy
 
-It shows only what Open WebUI's own Users tool returns to that person (name, email, mention), plus your own details on your card. Every value is escaped, and the cards are drawn in Open WebUI's sandboxed embed frame.
+It shows only what Open WebUI's own Users tool returns to that person (name and email), plus your own details on your card. Every value is escaped, and the cards are drawn in Open WebUI's sandboxed embed frame.

@@ -2,10 +2,10 @@
 title: User Cards
 author: CallSohail
 author_url: https://github.com/CallSohail/openwebu-work
-version: 1.0.0
+version: 1.1.0
 required_open_webui_version: 0.13.0
 license: MIT
-description: Shows people as cards (name, email, role, @mention) under the answer. Works with Open WebUI's built-in Users tool (search_users), and shows your own card when you ask about yourself. Turn it on from the chat's + menu.
+description: Shows people as contact cards (name, email, Email and Copy buttons) with the answer. Works with Open WebUI's built-in Users tool (search_users), and shows your own card when you ask about yourself. Turn it on from the chat's + menu.
 """
 
 import hashlib
@@ -72,43 +72,67 @@ def _initials(name: str) -> str:
 
 
 def card(person: dict, *, me: bool = False) -> str:
-    name = str(person.get("name") or "Unknown")
-    email = str(person.get("email") or "")
+    name = str(person.get("name") or "Unknown").strip() or "Unknown"
+    email = str(person.get("email") or "").strip()
     color = COLORS[int(hashlib.md5(str(person.get("id", name)).encode()).hexdigest(), 16) % len(COLORS)]
     e = lambda s: html.escape(str(s), quote=True)
-    rows = []
+    tags = '<span class="tag you">You</span>' if me else ""
+    if me and person.get("role"):
+        tags += f'<span class="tag">{e(str(person["role"]).capitalize())}</span>'
+    actions = ""
     if email:
-        rows.append(f'<a class="row" href="mailto:{e(email)}" target="_blank" rel="noopener">✉ {e(email)}</a>')
-    if person.get("role"):
-        rows.append(f'<span class="row">● {e(str(person["role"]).capitalize())}</span>')
-    if person.get("mention"):
-        rows.append(f'<code class="row">{e(person["mention"])}</code>')
-    badge = '<span class="me">You</span>' if me else ""
+        actions = (
+            f'<div class="actions"><a class="btn primary" href="mailto:{e(email)}" target="_blank" rel="noopener">'
+            '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>Email</a>'
+            f'<button class="btn" type="button" data-copy="{e(email)}">'
+            '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><span>Copy</span></button></div>'
+        )
     return (
-        f'<div class="card"><div class="av" style="background:{color}">{e(_initials(name))}</div>'
-        f'<div class="body"><div class="name">{e(name)} {badge}</div>{"".join(rows)}</div></div>'
+        f'<div class="card"><div class="top"><div class="av" style="--c:{color}">{e(_initials(name))}</div>'
+        f'<div class="who"><div class="name" title="{e(name)}"><span class="n">{e(name)}</span>{tags}</div>'
+        f'<div class="mail" title="{e(email)}">{e(email) if email else "No email"}</div></div></div>{actions}</div>'
     )
 
 
 def cards_page(cards: list, title: str) -> str:
     return f"""<!doctype html><html><head><meta charset="utf-8"><style>
-:root{{color-scheme:light dark}}
-body{{margin:0;padding:4px;font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:transparent;color:#1d1d1f}}
-@media (prefers-color-scheme:dark){{body{{color:#e8e8ed}}.card{{background:#1f1f24!important;border-color:#34343c!important}}code{{background:#2b2b33!important}}}}
-h4{{margin:0 0 8px;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;opacity:.6}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}}
-.card{{display:flex;gap:12px;align-items:center;padding:12px 14px;border:1px solid #e4e4e8;border-radius:14px;background:#fff}}
-.av{{flex:none;width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:16px}}
-.body{{min-width:0;display:flex;flex-direction:column;gap:2px}}
-.name{{font-weight:650;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
-.row{{font-size:12.5px;opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:inherit;text-decoration:none}}
-a.row:hover{{text-decoration:underline;opacity:1}}
-code{{font:12px ui-monospace,monospace;background:#f1f1f4;border-radius:6px;padding:1px 6px;align-self:flex-start}}
-.me{{font-size:11px;font-weight:600;color:#fff;background:#4a6cf7;border-radius:999px;padding:1px 7px;margin-left:4px;vertical-align:2px}}
-</style></head><body><h4>{html.escape(title)}</h4><div class="grid">{"".join(cards)}</div>
+:root{{color-scheme:light dark;--bg:#fff;--line:#e6e6eb;--text:#1d1d1f;--muted:#6e6e76;--soft:#f4f4f6;--accent:#3b5bdb}}
+@media (prefers-color-scheme:dark){{:root{{--bg:#1c1c21;--line:#2f2f37;--text:#ececf1;--muted:#a0a0aa;--soft:#2a2a31;--accent:#748ffc}}}}
+*{{box-sizing:border-box}}html,body{{margin:0;background:transparent}}
+body{{padding:2px 2px 6px;font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text)}}
+.title{{margin:0 0 10px;font-size:12px;font-weight:600;color:var(--muted)}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;max-width:900px}}
+.card{{min-width:0;padding:14px;border:1px solid var(--line);border-radius:16px;background:var(--bg);
+  display:flex;flex-direction:column;gap:12px;box-shadow:0 1px 2px rgba(0,0,0,.04)}}
+.top{{display:flex;gap:12px;align-items:center;min-width:0}}
+.av{{flex:none;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:700;font-size:16px;
+  background:linear-gradient(135deg,var(--c),color-mix(in srgb,var(--c) 70%,#000))}}
+.who{{min-width:0;flex:1}}
+.name{{font-weight:650;font-size:15px;display:flex;align-items:center;gap:6px;min-width:0}}
+.n{{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.mail{{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}}
+.tag{{flex:none;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--soft);color:var(--muted)}}
+.tag.you{{background:var(--accent);color:#fff}}
+.actions{{display:flex;gap:8px}}
+.btn{{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 10px;border-radius:10px;
+  border:1px solid var(--line);background:var(--soft);color:var(--text);font:600 13px system-ui,sans-serif;cursor:pointer;text-decoration:none}}
+.btn:hover{{filter:brightness(.96)}}.btn.primary{{background:var(--accent);border-color:var(--accent);color:#fff}}
+.btn svg{{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}}
+.btn.done{{color:#2f9e44}}
+</style></head><body><div class="title">{html.escape(title)}</div><div class="grid">{"".join(cards)}</div>
 <script>
-function size(){{parent.postMessage({{type:"iframe:height",height:document.documentElement.scrollHeight}},"*")}}
+function size(){{parent.postMessage({{type:"iframe:height",height:Math.ceil(document.body.getBoundingClientRect().height)+4}},"*")}}
 addEventListener("load",size);new ResizeObserver(size).observe(document.body);
+async function copy(text){{
+  try{{await navigator.clipboard.writeText(text);return true}}catch(e){{}}
+  const t=document.createElement("textarea");t.value=text;t.style.position="fixed";t.style.opacity="0";document.body.appendChild(t);t.select();
+  let ok=false;try{{ok=document.execCommand("copy")}}catch(e){{}}t.remove();return ok}}
+document.addEventListener("click",async(ev)=>{{
+  const b=ev.target.closest("[data-copy]");if(!b)return;
+  const label=b.querySelector("span"),ok=await copy(b.dataset.copy);
+  label.textContent=ok?"Copied":"Press Ctrl+C";b.classList.toggle("done",ok);
+  if(!ok){{const r=document.createRange();r.selectNodeContents(b.closest(".card").querySelector(".mail"));getSelection().removeAllRanges();getSelection().addRange(r)}}
+  setTimeout(()=>{{label.textContent="Copy";b.classList.remove("done")}},1600)}});
 </script></body></html>"""
 
 
@@ -134,8 +158,10 @@ class Filter:
         if self.valves.GUIDE_MODEL:
             hint = (
                 "When the user asks about a person (a colleague, a name, an email, who someone is), use the "
-                "search_users tool. Their details are shown as cards under your answer, so answer briefly and "
-                "don't repeat the emails in a table."
+                "search_users tool. Each person found is shown to the user as a contact card with their name, "
+                "email and buttons, attached to your answer. So reply with one short sentence (for example how "
+                "many people you found, or which one seems to match). Do not list the names or emails again, do "
+                "not write mention tokens such as <@U:...>, and do not say where the cards appear."
             )
             messages = body.setdefault("messages", [])
             if messages and messages[0].get("role") == "system" and isinstance(messages[0].get("content"), str):
