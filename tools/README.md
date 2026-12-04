@@ -8,6 +8,7 @@ Tools give a model capabilities it can call during a conversation, such as query
 | --- | --- | --- | --- |
 | [Generative UI](generative-ui/) | 1.2.0 | [CHANGELOG](generative-ui/CHANGELOG.md) | ChatGPT-style interactive answers: dashboards, charts, tables, calculators, checklists, comparisons, diagrams, maps and live weather from a validated JSON spec |
 | [Rich Email Composer](email-composer/) | 1.0.0 | [CHANGELOG](email-composer/CHANGELOG.md) | Interactive Rich UI email drafting with direct editing, AI-assisted revisions, contextual formatting, recipient validation, copy, `.eml` export, and mail-client handoff |
+| [Gmail](gmail/) | 1.0.0 | [CHANGELOG](gmail/CHANGELOG.md) | Each person chats with their own Gmail (Google sign-in or App Password): search, read, threads, attachments, briefing, needs-reply, analytics, send, reply, forward, drafts, labels, archive, spam, delete, unsubscribe, with confirmations |
 | [RAGFlow Advanced Connector](ragflow/) | 3.0.0 | [CHANGELOG](ragflow/CHANGELOG.md) | RAGFlow retrieval, dataset discovery, document search, and configurable retrieval controls |
 
 ## Structure
@@ -31,6 +32,11 @@ tools/
 │   ├── email_composer.py
 │   ├── test_email_composer.py
 │   └── unpack_source.py
+├── gmail/
+│   ├── README.md
+│   ├── CHANGELOG.md
+│   ├── gmail.py
+│   └── tests/
 └── ragflow/
     ├── README.md
     ├── CHANGELOG.md

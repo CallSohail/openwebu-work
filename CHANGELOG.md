@@ -2,6 +2,12 @@
 
 This repository contains independently versioned Open WebUI extensions. Plugin-specific release notes live next to each implementation when they need more detail.
 
+## 2026-12-04
+
+### Gmail 1.0.0
+
+Adds Gmail, a Tool that lets each person chat with their own Gmail account. People connect by signing in to Open WebUI with Google (the tool uses the token Open WebUI already holds, over XOAUTH2) or with a Google App Password in their User Valves. It has 27 functions: inbox briefing, emails needing a reply, Gmail search syntax, threads, attachments (PDF, Word, Excel, PowerPoint), analytics, subscriptions and one-click unsubscribe, sending, replying and forwarding with chat files and drafts, marking, labels, archive, spam, Trash and permanent deletion. Every send, delete and large change asks first. 58 tests run the real IMAP and SMTP code over TLS against a fake Gmail, and the function specs were checked with Open WebUI 0.13.5's tool loader.
+
 ## 2026-11-17
 
 ### Rich Visuals 1.1.0

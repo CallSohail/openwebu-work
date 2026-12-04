@@ -20,7 +20,7 @@ Open WebUI gives plugins four places to run, and this repository uses all of the
 
 Filters sit in the chat pipeline. They see the request on its way to the model (`inlet`), each chunk as it streams back (`stream`), and the finished answer (`outlet`). Rich Responses, Rich Visuals, Study Mode and Artifacts mode work this way.
 
-Tools are functions the model decides to call. Generative UI, the Email Composer, the RAGFlow connector and the Partage (Zimbra) agent are Tools. Generative UI, the Email Composer and the Partage agent answer with HTML embeds, which Open WebUI shows in a sandboxed iframe inside the answer.
+Tools are functions the model decides to call. Generative UI, the Email Composer, the RAGFlow connector, the Partage (Zimbra) agent and Gmail are Tools. Generative UI, the Email Composer and the Partage agent answer with HTML embeds, which Open WebUI shows in a sandboxed iframe inside the answer.
 
 Actions are buttons under an answer. Quick Actions is one.
 
@@ -34,6 +34,7 @@ Event functions react to things that happen on the server: a sign-up, a login, a
 | [Rich Email Composer](tools/email-composer/) | Tool | 1.0.0 | An editable email card in the chat, with formatting, recipient checks, *Ask for changes*, copy, `.eml` export and a hand-off to the person's own mail app. |
 | [RAGFlow Advanced Connector](tools/ragflow/) | Tool | 3.0.0 | Retrieval from RAGFlow: datasets, multi-query search, document search and knowledge graphs, with sources. |
 | [Partage (Zimbra)](tools/partage-zimbra/) | Tool | 11.0.0 | Email, calendar, tasks and contacts in Zimbra / Partage: read, search, analyse, send (with chat files, send-later), filters, rooms, shared mailboxes, invitations and free-slot finding, with visual cards. Every send, delete or change asks the person first. |
+| [Gmail](tools/gmail/) | Tool | 1.0.0 | Each person chats with their own Gmail, signed in with Google or an App Password: inbox briefing, emails needing a reply, Gmail search, threads, attachments (PDF, Word, Excel), analytics, send, reply, forward and drafts with chat files, labels, archive, spam, delete and one-click unsubscribe. Every send, delete or large change asks the person first. |
 | [Rich Responses](functions/filters/rich-responses/) | Filter | 1.0.1 | Works out what kind of answer is wanted (explain, compare, how-to, ...), asks the model for a matching structure, and adds icons to headings as they stream. |
 | [Rich Visuals](functions/filters/rich-visuals/) | Filter | 1.1.0 | Real icons in Open WebUI 0.13.4's built-in Visualization: the model places `[[icon:thermometer]]` tokens and the filter turns them, and any emojis, into SVG icons in the visual's text, never in its scripts. Greetings are left alone and it emits no events. |
 | [Study Mode](functions/filters/study-mode/) | Filter | 1.1.0 | Guided learning and Socratic tutoring, with interactive quizzes built from hidden data in the answer. |
