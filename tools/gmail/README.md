@@ -11,43 +11,46 @@ Every person connects their own account. Nothing is shared between users. Sendin
 
 ## How each person connects
 
-There are two ways. A person can use either one.
+There are three ways. The tool tries them in this order: App Password, **Connect Gmail**, then Open WebUI's own Google sign-in token.
 
-| | **A. Sign in with Google** (recommended) | **B. App Password** |
-| --- | --- | --- |
-| What the user does | Logs in to Open WebUI with **Continue with Google** once and accepts the Gmail permission | Creates a Google App Password and pastes it, with their address, into the tool's **User Valves** |
-| Admin setup | One-time Google Cloud OAuth client (below) | None |
-| Works for | Anyone who logs in with Google | Personal Gmail with 2-Step Verification; Workspace if the admin allows App Passwords |
-| Token handling | Open WebUI stores and refreshes the Google token; the tool reads it as `__oauth_token__` | The App Password stays in the user's own masked User Valve |
+| | **A. Connect Gmail** (recommended) | **B. App Password** | **C. Open WebUI Google login** (optional) |
+| --- | --- | --- | --- |
+| What the user does | Asks "Connect my Gmail", clicks the **Connect Gmail** link in the chat, picks their Google account in the new tab and clicks **Allow** | Creates a Google App Password and pastes it, with their address, into the tool's **User Valves** | Logs in to Open WebUI with **Continue with Google** |
+| Admin setup | One-time: paste a Google Client ID and Secret into the tool's **Valves**. No environment variables, no change to how people log in | None | `GOOGLE_*` environment variables |
+| Token handling | The Google refresh token is saved in the user's own User Valves (encrypted by Open WebUI); access tokens are renewed in the background | The App Password stays in the user's own masked User Valve | Open WebUI stores the token; the tool reads `__oauth_token__` |
 
-The tool uses the App Password when one is set, and the Google sign-in token otherwise.
+The Valves window cannot show a clickable button, so the **Connect Gmail** link appears in the chat. If someone asks anything about their email before connecting, the tool answers with the link.
 
-### A. Sign in with Google: one-time admin setup
+### A. Connect Gmail: one-time admin setup
 
-1. In [Google Cloud Console](https://console.cloud.google.com/) create (or pick) a project, then **APIs & Services → Library → Gmail API → Enable**. This lets you add the Gmail scope.
+1. In [Google Cloud Console](https://console.cloud.google.com/) create (or pick) a project, then **APIs & Services → Library → Gmail API → Enable**.
 2. **OAuth consent screen**: choose **Internal** for a Google Workspace organisation, or **External** for personal Gmail accounts. Add the scope `https://mail.google.com/`.
-3. **Credentials → Create credentials → OAuth client ID → Web application.** Add the authorised redirect URI `https://<your-open-webui-host>/oauth/google/callback`.
-4. Start Open WebUI with:
+3. **Credentials → Create credentials → OAuth client ID → Web application.** Add the authorised redirect URI:
 
-   ```bash
-   WEBUI_URL=https://<your-open-webui-host>
-   GOOGLE_CLIENT_ID=<client id>
-   GOOGLE_CLIENT_SECRET=<client secret>
-   GOOGLE_OAUTH_SCOPE="openid email profile https://mail.google.com/"
-   GOOGLE_OAUTH_AUTHORIZE_PARAMS='{"access_type":"offline","prompt":"consent"}'
-   ENABLE_OAUTH_SIGNUP=true            # let new people sign up with Google
-   OAUTH_MERGE_ACCOUNTS_BY_EMAIL=true  # let existing users link Google to their account
+   ```
+   https://<your-open-webui-host>/gmail-tool/oauth/callback
    ```
 
-   `access_type=offline` makes Google issue a refresh token, so Open WebUI can renew access in the background and users stay connected.
-5. Users sign out and back in with **Continue with Google**, and tick the Gmail permission.
+4. In Open WebUI open **Workspace → Tools → Gmail → Valves** and fill in:
+   - `google_client_id` and `google_client_secret` (masked);
+   - `public_url`: the address people use to reach Open WebUI, for example `https://chat.example.com`. Optional when `WEBUI_URL` is set or the proxy sends `X-Forwarded-Host`.
+
+That is all. Each user then says "Connect my Gmail", clicks the link, allows access, and closes the tab. "Disconnect my Gmail" revokes the access at Google and clears it.
+
+**How it works.** The tool adds one page to Open WebUI, `/gmail-tool/oauth/callback`, when it loads. The link carries a signed state (user id, expiry 15 minutes, one-time nonce, HMAC keyed on the client secret), so a callback can only save to the person who asked. The page shows "Gmail connected" and never shows the token.
+
+**Several workers.** With `UVICORN_WORKERS` above 1, a worker that has not yet loaded the tool may answer the callback with Open WebUI's normal page. If that happens the user copies the address from that tab and pastes it in the chat ("connect Gmail with this link: ..."); `connect_gmail` finishes the connection from it.
 
 **Google's rules for the Gmail scope.** `https://mail.google.com/` is a *restricted* scope:
 
 - **Internal** (Workspace) apps need no verification.
 - **External** apps that are unverified show an "unverified app" warning and are limited to 100 users.
-- **External** apps left in **Testing** only accept listed test users, and their refresh tokens expire after 7 days. Set the app to **In production** to avoid weekly re-logins.
+- **External** apps left in **Testing** only accept listed test users, and their refresh tokens expire after 7 days. Set the app to **In production** to avoid weekly reconnects.
 - Opening it to the general public needs Google's verification and a security assessment.
+
+### C. Open WebUI Google login (optional)
+
+If Open WebUI itself already logs people in with Google and you set `GOOGLE_OAUTH_SCOPE="openid email profile https://mail.google.com/"` and `GOOGLE_OAUTH_AUTHORIZE_PARAMS='{"access_type":"offline","prompt":"consent"}'`, the tool uses that token too. You don't need this when you use **Connect Gmail**.
 
 ### B. App Password: what each user does
 
@@ -62,9 +65,9 @@ A normal Google password is refused by the tool before it reaches Google, becaus
 1. **Workspace → Tools → +**, paste `gmail.py`, save.
 2. Review the admin **Valves** (defaults are safe).
 3. Enable the tool on the models that should use it. **Native** function calling works best, because it lets the model chain calls (search, then read, then reply).
-4. Ask: "Test my Gmail connection".
+4. Ask: "Connect my Gmail", then "Test my Gmail connection".
 
-## Functions (27)
+## Functions (29)
 
 | Area | Function | What it does | Asks first |
 | --- | --- | --- | --- |
@@ -72,6 +75,8 @@ A normal Google password is refused by the tool before it reaches Google, becaus
 | | `get_mailbox_info` | Storage used and quota; inbox, starred, drafts, spam and trash counts | — |
 | | `list_labels` | User labels with email and unread counts | — |
 | | `help` | What the assistant can do, with example requests | — |
+| | `connect_gmail` | Gives the **Connect Gmail** link; also finishes a connection from a pasted callback address | — |
+| | `disconnect_gmail` | Revokes access at Google and clears the saved connection | — |
 | Read | `list_emails` | Newest emails in inbox, unread, starred, important, sent, drafts, all, archive, primary, social, promotions, updates, forums, snoozed, scheduled, spam, trash or any label, with paging | — |
 | | `search_emails` | Full Gmail search syntax (`from:`, `subject:`, `has:attachment`, `newer_than:7d`, `after:2026/01/01`, `label:`, `category:`, `in:anywhere`...) | — |
 | | `count_emails` | Matches and unread for any search | — |
@@ -164,18 +169,19 @@ Login is `LOGIN` with an App Password, or `AUTHENTICATE XOAUTH2` with the Google
 - If a user unticked "Show in IMAP" for All Mail, Trash, Spam or Drafts in Gmail settings, the tool explains how to turn it back on.
 - Snoozed and Scheduled work as searches only; snoozing is not available over IMAP.
 - Images in emails and attachments are listed, not described.
-- The App Password path and the Google sign-in token path were tested against a fake Gmail server, not a live Google account. Run `test_connection` after setup.
+- The App Password, Connect Gmail and Google sign-in paths were tested against a fake Gmail and a fake Google token server, not a live Google account. Run `test_connection` after setup.
 
 ## Tests
 
 ```bash
-pip install pydantic pytest
+pip install pydantic pytest starlette httpx
 pytest -q tools/gmail/tests
 ```
 
-58 tests. They start a fake Gmail (`tests/fake_gmail.py`) that speaks IMAP with Gmail's `X-GM-*` extensions and SMTP, both over real TLS with a throwaway certificate, so the tool's own `imaplib` and `smtplib` code runs end to end. Tests that bind port 443 for the unsubscribe check are skipped when not run as root. They cover:
+69 tests. They start a fake Gmail (`tests/fake_gmail.py`) that speaks IMAP with Gmail's `X-GM-*` extensions and SMTP, both over real TLS with a throwaway certificate, so the tool's own `imaplib` and `smtplib` code runs end to end. Tests that bind port 443 for the unsubscribe check are skipped when not run as root. They cover:
 
-- both login methods, wrong-password cooldown and App-Password errors
+- the Connect Gmail flow against a fake Google token server: link, callback page, saved connection, tampered, expired or reused state, denied access, missing Gmail scope, revoked token, pasted-address fallback, disconnect
+- every login method, wrong-password cooldown and App-Password errors
 - every function, paging, Gmail search with accents, labels in non-Latin scripts
 - confirmations, including declined, missing browser, and "yes" instead of `true`
 - the typed `DELETE`, Bcc privacy, threading headers on replies, forwarding attachments
@@ -183,4 +189,4 @@ pytest -q tools/gmail/tests
 - prompt-injection markers, a dropped connection retried on reads
 - one-click unsubscribe over real HTTPS, including private-IP and redirect refusal
 
-The tool's 27 function specs were also generated with Open WebUI 0.13.5's own `get_tool_specs` code to check their types, descriptions and required fields.
+The tool's 29 function specs were also generated with Open WebUI 0.13.5's own `get_tool_specs` code to check their types, descriptions and required fields.

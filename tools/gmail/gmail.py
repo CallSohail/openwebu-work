@@ -1,6 +1,6 @@
 """
 title: Gmail
-description: Chat with your own Gmail account. Search with Gmail operators, read emails, threads and attachments, get an inbox briefing, find emails that need a reply, analyse your mailbox, send, reply, forward and draft emails (with chat files as attachments), star, label, archive, move, delete, report spam and unsubscribe. Each user connects their own Gmail: by signing in to Open WebUI with Google, or with a Google App Password in the tool's User Valves. Every send, delete and large change asks for confirmation in the browser.
+description: Chat with your own Gmail account. Search with Gmail operators, read emails, threads and attachments, get an inbox briefing, find emails that need a reply, analyse your mailbox, send, reply, forward and draft emails (with chat files as attachments), star, label, archive, move, delete, report spam and unsubscribe. Each user connects their own Gmail by clicking a "Connect Gmail" link that opens Google's consent screen (or with a Google App Password). Every send, delete and large change asks for confirmation in the browser.
 author: CallSohail
 author_url: https://github.com/CallSohail/openwebu-work
 version: 1.0.0
@@ -23,6 +23,10 @@ required_open_webui_version: 0.13.0
 #   tries to steer the model.
 # - A send is never retried once it may have reached Gmail, and an identical
 #   send already in flight is refused, so a model cannot send twice by accident.
+# - "Connect Gmail" uses Google's OAuth consent screen. The state parameter is
+#   signed and expires, so a callback can only save a token for the person who
+#   asked for the link. The refresh token is stored in that person's own User
+#   Valves, which Open WebUI encrypts at rest.
 # - One-click unsubscribe only POSTs to public HTTPS addresses (no private or
 #   local IPs, no redirects), to stop an email from probing the server's network.
 
@@ -36,6 +40,7 @@ import http.client
 import imaplib
 import io
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -44,6 +49,8 @@ import socket
 import ssl
 import time
 import unicodedata
+import urllib.error
+import urllib.request
 import zipfile
 from datetime import datetime, timedelta, timezone
 from email.header import decode_header, make_header
@@ -52,7 +59,7 @@ from email.policy import compat32
 from email.policy import default as default_policy
 from email.utils import formataddr, formatdate, getaddresses, make_msgid
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlencode, urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field
@@ -911,9 +918,22 @@ class Tools:
     class Valves(BaseModel):
         """Admin settings, shared by all users."""
 
+        google_client_id: str = Field(
+            default="",
+            description="Google OAuth client ID (Web application) for the 'Connect Gmail' button. See the README",
+        )
+        google_client_secret: str = Field(
+            default="",
+            description="Google OAuth client secret",
+            json_schema_extra={"input": {"type": "password"}},
+        )
+        public_url: str = Field(
+            default="",
+            description="Public address of this Open WebUI, e.g. https://chat.example.com. Empty = WEBUI_URL, then the browser's address",
+        )
         enable_google_sign_in: bool = Field(
             default=True,
-            description="Use the Google token of users who log in to Open WebUI with 'Continue with Google' (needs the Gmail scope, see README)",
+            description="Also accept the Google token of users who log in to Open WebUI with Google, if that login includes the Gmail scope",
         )
         enable_app_passwords: bool = Field(default=True, description="Let users connect with a Google App Password in their User Valves")
         allowed_account_domains: str = Field(default="", description="Gmail/Workspace domains allowed to connect, comma separated. Empty = any")
@@ -956,11 +976,16 @@ class Tools:
 
         gmail_address: str = Field(
             default="",
-            description="Your Gmail address. Leave empty if you log in to Open WebUI with Google",
+            description="Filled in when you connect. To connect, ask in the chat: \"Connect my Gmail\"",
+        )
+        gmail_connection: str = Field(
+            default="",
+            description="Saved automatically when you click 'Connect Gmail' in the chat. Clear it to disconnect",
+            json_schema_extra={"input": {"type": "password"}},
         )
         gmail_app_password: str = Field(
             default="",
-            description="Google App Password (16 letters, from myaccount.google.com/apppasswords). Not needed if you log in with Google",
+            description="Optional alternative: a Google App Password (16 letters, from myaccount.google.com/apppasswords)",
             json_schema_extra={"input": {"type": "password"}},
         )
         display_name: str = Field(default="", description="Name shown to recipients (optional)")
@@ -974,6 +999,8 @@ class Tools:
         self._semaphores: Dict[str, Tuple[Any, asyncio.Semaphore]] = {}
         self._inflight: set = set()
         self._recent_sends: Dict[str, float] = {}
+        self._access_tokens: Dict[str, Tuple[str, float]] = {}
+        self._register_route_from_main()
 
     # ==================== CONFIG ====================
 
@@ -1000,16 +1027,12 @@ class Tools:
         value = str(value)
         return value.strip() if strip else value
 
-    SETUP_HELP = (
-        "**Gmail is not connected yet.** Choose one way:\n\n"
-        "**A. Sign in with Google (if your Open WebUI offers 'Continue with Google'):** sign out of Open WebUI, "
-        "sign back in with **Continue with Google**, and accept the Gmail permission. Nothing to type.\n\n"
-        "**B. App Password:**\n"
+    APP_PASSWORD_HELP = (
+        "**Connect with an App Password:**\n"
         "1. Turn on 2-Step Verification: https://myaccount.google.com/signinoptions/two-step-verification\n"
         "2. Create an App Password: https://myaccount.google.com/apppasswords (name it \"Open WebUI\").\n"
         "3. In Open WebUI click the **tools icon** under the message box (or **Settings -> Tools**), open **Gmail**'s "
-        "settings, enter your **Gmail address** and the **16-letter App Password**, and save.\n\n"
-        "Then ask: \"Test my Gmail connection\"."
+        "settings, enter your **Gmail address** and the **16-letter App Password**, and save."
     )
 
     def _get_config(self, __user__: Any, oauth_token: Any = None) -> Dict[str, Any]:
@@ -1044,18 +1067,19 @@ class Tools:
             if len(password) > 256:
                 return {"valid": False, "error": "The App Password is too long."}
             auth = {"method": "password", "secret": password}
+        elif self._read(uv, "gmail_connection") and self._oauth_ready():
+            if not address:
+                return {"valid": False, "need_connect": True, "error": "Your Gmail connection is incomplete."}
+            auth = {"method": "oauth_refresh", "secret": "", "refresh": self._read(uv, "gmail_connection")}
         else:
             token = oauth_token.get("access_token") if isinstance(oauth_token, dict) else None
             if not (token and self.valves.enable_google_sign_in):
                 if password and not self.valves.enable_app_passwords:
-                    return {"valid": False, "error": "App Passwords are turned off on this server. Sign in to Open WebUI with Google instead."}
-                return {"valid": False, "error": self.SETUP_HELP}
+                    return {"valid": False, "need_connect": True, "error": "App Passwords are turned off on this server."}
+                return {"valid": False, "need_connect": True, "error": ""}
             scope = str(oauth_token.get("scope") or "")
             if scope and "https://mail.google.com/" not in scope.split():
-                return {"valid": False, "error": (
-                    "**Your Google sign-in does not include Gmail access.** An administrator must add "
-                    "`https://mail.google.com/` to `GOOGLE_OAUTH_SCOPE` (see the tool's README). Then sign out and "
-                    "sign in again with Google. Or connect with an App Password in the tool's settings.")}
+                return {"valid": False, "need_connect": True, "error": ""}
             info = oauth_token.get("userinfo") if isinstance(oauth_token.get("userinfo"), dict) else {}
             address = address or str(info.get("email") or __user__.get("email") or "").strip().lower()
             auth = {"method": "oauth", "secret": str(token)}
@@ -1065,6 +1089,237 @@ class Tools:
             return {"valid": False, "error": "This email domain is not allowed on this server."}
         base.update({"address": address, **auth})
         return base
+
+    # ==================== CONNECT GMAIL (GOOGLE OAUTH) ====================
+
+    GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+    GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+    GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke"
+    CALLBACK_PATH = "/gmail-tool/oauth/callback"
+    OAUTH_SCOPES = "openid email https://mail.google.com/"
+    STATE_TTL = 900
+
+    def _oauth_ready(self) -> bool:
+        return bool(self.valves.google_client_id.strip() and self.valves.google_client_secret.strip())
+
+    def _base_url(self, request: Any = None) -> str:
+        url = self.valves.public_url.strip() or os.environ.get("WEBUI_URL", "").strip()
+        if not url and request is not None:
+            try:
+                headers = request.headers
+                proto = (headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0].strip()
+                host = (headers.get("x-forwarded-host") or headers.get("host") or request.url.netloc).split(",")[0].strip()
+                url = f"{proto}://{host}"
+            except Exception:
+                url = ""
+        return url.rstrip("/")
+
+    def _redirect_uri(self, request: Any = None) -> str:
+        base = self._base_url(request)
+        return base + self.CALLBACK_PATH if base else ""
+
+    def _state_key(self) -> bytes:
+        # The client secret is shared by every worker and survives restarts, and only the server knows it.
+        return hashlib.sha256(b"gmail-tool-state\0" + self.valves.google_client_secret.strip().encode()).digest()
+
+    def _sign_state(self, data: Dict[str, Any]) -> str:
+        body = base64.urlsafe_b64encode(json.dumps(data, separators=(",", ":")).encode()).decode().rstrip("=")
+        sig = hmac.new(self._state_key(), body.encode(), hashlib.sha256).hexdigest()[:32]
+        return f"{body}.{sig}"
+
+    def _verify_state(self, state: str) -> Optional[Dict[str, Any]]:
+        try:
+            body, sig = str(state or "").rsplit(".", 1)
+            good = hmac.new(self._state_key(), body.encode(), hashlib.sha256).hexdigest()[:32]
+            if not hmac.compare_digest(sig, good):
+                return None
+            data = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+            if not isinstance(data, dict) or float(data.get("e", 0)) < time.time():
+                return None
+            return data
+        except Exception:
+            return None
+
+    def _auth_link(self, user_id: str, tool_id: str, request: Any = None, login_hint: str = "") -> str:
+        redirect = self._redirect_uri(request)
+        state = self._sign_state({"u": user_id, "t": tool_id, "r": redirect, "e": int(time.time()) + self.STATE_TTL,
+                                  "n": base64.urlsafe_b64encode(os.urandom(9)).decode()})
+        params = {
+            "client_id": self.valves.google_client_id.strip(), "redirect_uri": redirect, "response_type": "code",
+            "scope": self.OAUTH_SCOPES, "access_type": "offline", "prompt": "consent", "include_granted_scopes": "true",
+            "state": state,
+        }
+        if login_hint:
+            params["login_hint"] = login_hint
+        return self.GOOGLE_AUTH_URL + "?" + urlencode(params)
+
+    def _connect_prompt(self, user_id: str, tool_id: str, request: Any, reason: str = "") -> str:
+        head = (reason + "\n\n") if reason else ""
+        if self._oauth_ready() and tool_id and user_id and self._redirect_uri(request):
+            link = self._auth_link(user_id, tool_id, request)
+            return (head + "**Gmail is not connected yet.**\n\n"
+                    f"👉 **[Connect Gmail]({link})**\n\n"
+                    "The link opens Google in a new tab. Choose your account, tick the Gmail permission and click "
+                    "**Allow**. When the tab says *Gmail connected*, come back here and ask again.\n\n"
+                    "_The assistant should show this link to the user exactly as it is. It expires in 15 minutes._")
+        if self.valves.enable_app_passwords:
+            admin = ("" if self._oauth_ready() else
+                     "\n\n_Administrator: to give users a one-click **Connect Gmail** link, set `google_client_id` and "
+                     "`google_client_secret` in this tool's Valves (see the tool's README)._")
+            return head + "**Gmail is not connected yet.**\n\n" + self.APP_PASSWORD_HELP + admin
+        return head + "**Gmail is not connected yet**, and no connection method is set up on this server. Ask your administrator."
+
+    def _token_request(self, form: Dict[str, str], url: Optional[str] = None) -> Dict[str, Any]:
+        """POST to Google's token endpoint. Returns the JSON, or raises GmailAuthError with Google's error code."""
+        data = urlencode(form).encode()
+        req = urllib.request.Request(url or self.GOOGLE_TOKEN_URL, data=data, method="POST",
+                                     headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, context=self._ssl_context(), timeout=int(self.valves.timeout_seconds)) as resp:
+                return json.loads(resp.read(1_000_000) or b"{}")
+        except urllib.error.HTTPError as exc:
+            try:
+                err = json.loads(exc.read(100_000) or b"{}")
+            except Exception:
+                err = {}
+            code = str(err.get("error") or exc.code)
+            raise GmailAuthError(f"Google refused the request: {code}", code="RECONNECT" if code in ("invalid_grant", "unauthorized_client") else f"GOOGLE_{code}") from exc
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            raise GmailTransportError("Could not reach Google's sign-in service.") from exc
+
+    async def _access_token(self, refresh: str) -> str:
+        key = hmac.new(self._secret, refresh.encode(), hashlib.sha256).hexdigest()
+        cached = self._access_tokens.get(key)
+        if cached and cached[1] > time.time() + 120:
+            return cached[0]
+        data = await asyncio.to_thread(self._token_request, {
+            "grant_type": "refresh_token", "refresh_token": refresh,
+            "client_id": self.valves.google_client_id.strip(), "client_secret": self.valves.google_client_secret.strip()})
+        token = str(data.get("access_token") or "")
+        if not token:
+            raise GmailAuthError("Google returned no access token.", code="RECONNECT")
+        if len(self._access_tokens) > 5000:
+            now = time.time()
+            self._access_tokens = {k: v for k, v in self._access_tokens.items() if v[1] > now}
+        self._access_tokens[key] = (token, time.time() + int(data.get("expires_in") or 3600))
+        return token
+
+    def _forget_access_token(self, refresh: str) -> None:
+        self._access_tokens.pop(hmac.new(self._secret, refresh.encode(), hashlib.sha256).hexdigest(), None)
+
+    @staticmethod
+    def _jwt_email(id_token: str) -> str:
+        """Email claim of the id_token Google just returned to us over TLS (not used for authorisation)."""
+        try:
+            payload = id_token.split(".")[1]
+            claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+            return str(claims.get("email") or "").strip().lower()
+        except Exception:
+            return ""
+
+    @staticmethod
+    async def _owui_tools_model() -> Any:
+        from open_webui.models.tools import Tools as OpenWebUITools
+        return OpenWebUITools
+
+    async def _save_connection(self, tool_id: str, user_id: str, values: Dict[str, str]) -> None:
+        model = await self._owui_tools_model()
+        current = model.get_user_valves_by_id_and_user_id(tool_id, user_id)
+        if asyncio.iscoroutine(current):
+            current = await current
+        current = dict(current or {})
+        current.update(values)
+        saved = model.update_user_valves_by_id_and_user_id(tool_id, user_id, current)
+        if asyncio.iscoroutine(saved):
+            saved = await saved
+        if saved is None:
+            raise GmailError("Open WebUI could not save the connection.")
+
+    async def _finish_connect(self, code: str, state: str) -> Tuple[bool, str]:
+        """Exchange the code and save the connection. Returns (ok, message for the user)."""
+        st = self._verify_state(state)
+        if not st:
+            return False, "This connection link is invalid or has expired. Ask the assistant for a new 'Connect Gmail' link."
+        if not code:
+            return False, "Google did not send an authorisation code. Please try again."
+        try:
+            data = await asyncio.to_thread(self._token_request, {
+                "grant_type": "authorization_code", "code": code, "redirect_uri": st["r"],
+                "client_id": self.valves.google_client_id.strip(), "client_secret": self.valves.google_client_secret.strip()})
+        except GmailError as exc:
+            logger.info("Gmail: OAuth code exchange failed (%s)", getattr(exc, "code", ""))
+            return False, "Google did not accept the sign-in (the link may have been used already). Ask for a new 'Connect Gmail' link."
+        scopes = str(data.get("scope") or "").split()
+        if "https://mail.google.com/" not in scopes:
+            return False, ("Gmail access was not granted. On Google's screen, tick the box that allows access to "
+                           "Gmail, then try again with a new 'Connect Gmail' link.")
+        refresh = str(data.get("refresh_token") or "")
+        if not refresh:
+            return False, ("Google did not return a long-lived token. Remove this app at https://myaccount.google.com/permissions "
+                           "and connect again.")
+        address = self._jwt_email(str(data.get("id_token") or ""))
+        if not _EMAIL_RE.match(address):
+            return False, "Google did not tell us which Gmail address you chose. Please try again."
+        if not self._domain_ok(address, self._domains(self.valves.allowed_account_domains)):
+            return False, f"{address} is not allowed on this server."
+        try:
+            await self._save_connection(st["t"], st["u"], {"gmail_connection": refresh, "gmail_address": address})
+        except Exception:
+            logger.exception("Gmail: could not save the OAuth connection")
+            return False, "Your Google account was approved, but Open WebUI could not save the connection. Please try again."
+        self._access_tokens[hmac.new(self._secret, refresh.encode(), hashlib.sha256).hexdigest()] = (
+            str(data.get("access_token") or ""), time.time() + int(data.get("expires_in") or 3600))
+        return True, f"Gmail connected as {address}."
+
+    @staticmethod
+    def _html_page(ok: bool, message: str) -> str:
+        title = "Gmail connected" if ok else "Gmail not connected"
+        icon = "✅" if ok else "⚠️"
+        tail = "You can close this tab and go back to the chat." if ok else ""
+        return ("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
+                f"<title>{html_lib.escape(title)}</title><style>body{{font-family:system-ui,sans-serif;display:flex;"
+                "min-height:90vh;align-items:center;justify-content:center;background:#f6f7f9;color:#1f2328}"
+                "main{background:#fff;padding:32px 40px;border-radius:14px;box-shadow:0 2px 12px #0001;max-width:460px;text-align:center}"
+                "@media (prefers-color-scheme:dark){body{background:#111;color:#eee}main{background:#1c1c1c}}</style></head>"
+                f"<body><main><div style='font-size:42px'>{icon}</div><h2>{html_lib.escape(title)}</h2>"
+                f"<p>{html_lib.escape(message)}</p><p>{tail}</p></main></body></html>")
+
+    async def _callback_endpoint(self, request: Any) -> Any:
+        from starlette.responses import HTMLResponse
+
+        q = request.query_params
+        headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                   "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"}
+        if q.get("error"):
+            msg = "You did not allow access, so Gmail is not connected." if q.get("error") == "access_denied" else "Google reported an error. Please try again."
+            return HTMLResponse(self._html_page(False, msg), status_code=400, headers=headers)
+        ok, msg = await self._finish_connect(q.get("code", ""), q.get("state", ""))
+        return HTMLResponse(self._html_page(ok, msg), status_code=200 if ok else 400, headers=headers)
+
+    def _ensure_route(self, app: Any) -> None:
+        """Serve the OAuth callback from Open WebUI itself, ahead of its catch-all frontend route."""
+        try:
+            from starlette.routing import Route
+            routes = app.router.routes
+        except Exception:
+            return
+        endpoint = self._callback_endpoint
+        for i, r in enumerate(routes):
+            if getattr(r, "path", None) == self.CALLBACK_PATH:
+                if getattr(r, "endpoint", None) != endpoint:
+                    routes[i] = Route(self.CALLBACK_PATH, endpoint, methods=["GET"])
+                return
+        routes.insert(0, Route(self.CALLBACK_PATH, endpoint, methods=["GET"]))
+
+    def _register_route_from_main(self) -> None:
+        import sys
+
+        main = sys.modules.get("open_webui.main")
+        if main is not None and getattr(main, "app", None) is not None:
+            try:
+                self._ensure_route(main.app)
+            except Exception:
+                logger.info("Gmail: could not register the OAuth callback route at load time")
 
     # ==================== UI EVENTS ====================
 
@@ -1312,14 +1567,25 @@ class Tools:
         fn: Callable[[_Ctx], Awaitable[str]],
         oauth_token: Any = None,
         files: Optional[List[dict]] = None,
+        owui: Tuple[Any, Any] = (None, None),
     ) -> str:
+        tool_id, request = str(owui[0] or ""), owui[1]
+        app = getattr(request, "app", None)
+        if app is not None:
+            self._ensure_route(app)
+        user_id = str(__user__.get("id") or "") if isinstance(__user__, dict) else ""
         config = self._get_config(__user__, oauth_token)
         if not config.get("valid"):
+            if config.get("need_connect"):
+                return self._connect_prompt(user_id, tool_id, request, config.get("error", ""))
             return config["error"]
         ctx = _Ctx(config, emitter, event_call)
-        ctx.user_id = str(__user__.get("id") or "")
+        ctx.user_id = user_id
         ctx.files = [f for f in (files or []) if isinstance(f, dict)]
         try:
+            if config["method"] == "oauth_refresh":
+                config["secret"] = await self._access_token(config["refresh"])
+                config["method"] = "oauth"
             self._check_cooldown(config)
             async with self._semaphore(config):
                 result = await fn(ctx)
@@ -1331,6 +1597,10 @@ class Tools:
             else:
                 logger.exception("Gmail: unexpected error during %s", operation)
             await self._emit(emitter, "Error", done=True)
+            if config.get("refresh") and isinstance(exc, GmailAuthError) and exc.code not in ("THROTTLED", "IMAP_DISABLED", "WEB_LOGIN_REQUIRED"):
+                self._forget_access_token(config["refresh"])
+                return self._connect_prompt(user_id, tool_id, request,
+                                            "**Your Gmail connection has expired or was removed in your Google account.** Please connect again.")
             return self._friendly_error(exc, operation, config)
         finally:
             if ctx.mb is not None:
@@ -1367,9 +1637,8 @@ class Tools:
             if code in messages:
                 return f"**Gmail login refused:** {messages[code]}"
             if oauth:
-                return ("**Gmail refused your Google sign-in token.** Sign out of Open WebUI and sign in again with Google, "
-                        "accepting the Gmail permission. If it keeps failing, your administrator must add "
-                        "`https://mail.google.com/` to Open WebUI's Google scopes, or you can use an App Password instead.")
+                return ("**Gmail refused the Google sign-in token.** Ask \"Connect my Gmail\" to connect again with the "
+                        "Connect Gmail link, or use an App Password in the tool's settings.")
             return ("**Gmail login failed:** the address or App Password was refused. Check both in the tool's settings "
                     "(an App Password is 16 letters, from https://myaccount.google.com/apppasswords). Google Workspace "
                     "accounts may have App Passwords disabled by their admin.")
@@ -1642,12 +1911,74 @@ class Tools:
             "- \"Mark all newsletters as read\", \"Star this email\", \"Archive everything from LinkedIn\"\n"
             "- \"Label these as Receipts\", \"Create a label Travel\", \"Move it to Spam\"\n"
             "- \"Delete promotions older than 1 year\", \"Empty my spam\"\n\n"
-            "**Account**: \"Test my Gmail connection\", \"How much Gmail storage am I using?\", \"List my labels\"\n\n"
+            "**Account**: \"Connect my Gmail\", \"Disconnect my Gmail\", \"Test my Gmail connection\", \"How much Gmail storage am I using?\", \"List my labels\"\n\n"
             "Search uses Gmail's own operators (from:, subject:, is:unread, has:attachment, newer_than:7d, after:2026/01/01, label:...)."
         )
 
+    async def connect_gmail(
+        self,
+        callback_url: str = "",
+        __user__: dict = None,
+        __id__: str = None,
+        __request__: Any = None,
+    ) -> str:
+        """
+        Connect (or reconnect, or switch) the user's Gmail account. Returns a "Connect Gmail" link that opens Google's
+        consent screen in a new tab. Use for "connect my Gmail", "log in to Gmail", "use another Gmail account".
+        Show the link to the user exactly as returned.
+
+        :param callback_url: Only if the user pastes back the address their browser showed after approving access (when the confirmation page did not appear). Otherwise leave empty
+        """
+        tool_id, request = str(__id__ or ""), __request__
+        if getattr(request, "app", None) is not None:
+            self._ensure_route(request.app)
+        user_id = str((__user__ or {}).get("id") or "")
+        if callback_url.strip():
+            if not self._oauth_ready():
+                return "The Connect Gmail button is not set up on this server."
+            q = parse_qs(urlparse(callback_url.strip()).query)
+            st = self._verify_state((q.get("state") or [""])[0])
+            if not st or st.get("u") != user_id:
+                return "This address does not belong to your own, recent Gmail connection. Ask for a new Connect Gmail link."
+            ok, msg = await self._finish_connect((q.get("code") or [""])[0], (q.get("state") or [""])[0])
+            return f"**{msg}**" if ok else f"**Not connected:** {msg}"
+        current = self._read((__user__ or {}).get("valves"), "gmail_connection")
+        address = self._read((__user__ or {}).get("valves"), "gmail_address")
+        prompt = self._connect_prompt(user_id, tool_id, request)
+        if current and address and self._oauth_ready():
+            return prompt.replace("**Gmail is not connected yet.**", f"**You are connected as {_md(address, 120)}.** To switch to another account or reconnect:")
+        return prompt
+
+    async def disconnect_gmail(
+        self,
+        __user__: dict = None,
+        __event_emitter__: Callable = None,
+        __id__: str = None,
+    ) -> str:
+        """
+        Disconnect the user's Gmail: revokes the access they gave with "Connect Gmail" and deletes the saved connection.
+        Use for "disconnect my Gmail", "remove Gmail access".
+        """
+        uv = (__user__ or {}).get("valves")
+        refresh = self._read(uv, "gmail_connection")
+        if not refresh:
+            return "No Gmail connection made with **Connect Gmail** is saved. (If you used an App Password, clear it in the tool's settings, and revoke it at https://myaccount.google.com/apppasswords.)"
+        revoked = True
+        try:
+            await asyncio.to_thread(self._token_request, {"token": refresh}, self.GOOGLE_REVOKE_URL)
+        except GmailError:
+            revoked = False
+        self._forget_access_token(refresh)
+        try:
+            await self._save_connection(str(__id__ or ""), str((__user__ or {}).get("id") or ""), {"gmail_connection": "", "gmail_address": ""})
+        except Exception:
+            return "Access was revoked at Google, but the saved connection could not be cleared. Clear **Gmail connection** in the tool's settings."
+        await self._emit(__event_emitter__, "Gmail disconnected", done=True)
+        return ("**Gmail disconnected.** The saved connection was deleted"
+                + (" and Google access revoked." if revoked else ". Google could not be reached to revoke access; you can remove it at https://myaccount.google.com/permissions."))
+
     async def test_connection(
-        self, __user__: dict = None, __event_emitter__: Callable = None, __oauth_token__: dict = None
+        self, __user__: dict = None, __event_emitter__: Callable = None, __oauth_token__: dict = None, __id__: str = None, __request__: Any = None
     ) -> str:
         """
         Check that the user's Gmail account is connected: logs in to Gmail for reading (IMAP) and sending (SMTP)
@@ -1669,7 +2000,7 @@ class Tools:
             except GmailError as exc:
                 smtp = "FAILED - " + self._friendly_error(exc, "", ctx.config).replace("\n", " ")
             used, limit = info["quota"]
-            method = "Google sign-in" if ctx.config["method"] == "oauth" else "App Password"
+            method = ("Connect Gmail" if ctx.config.get("refresh") else "Google sign-in") if ctx.config["method"] == "oauth" else "App Password"
             ctx.done = "Connected"
             missing = [k for k in ("sent", "drafts", "trash", "spam") if k not in info["special"]]
             return (
@@ -1682,10 +2013,10 @@ class Tools:
                 + f"- Time zone: {ctx.config['timezone']} (now {ctx.full_date(ctx.now())})"
             )
 
-        return await self._run(__user__, __event_emitter__, None, "test connection", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, None, "test connection", run, __oauth_token__, owui=(__id__, __request__))
 
     async def get_mailbox_info(
-        self, __user__: dict = None, __event_emitter__: Callable = None, __oauth_token__: dict = None
+        self, __user__: dict = None, __event_emitter__: Callable = None, __oauth_token__: dict = None, __id__: str = None, __request__: Any = None
     ) -> str:
         """
         Show the Gmail account's address, storage used and quota, and inbox, unread, starred, spam and trash counts.
@@ -1713,10 +2044,10 @@ class Tools:
             ctx.done = "Account info loaded"
             return "\n".join(lines)
 
-        return await self._run(__user__, __event_emitter__, None, "mailbox info", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, None, "mailbox info", run, __oauth_token__, owui=(__id__, __request__))
 
     async def list_labels(
-        self, include_counts: bool = True, __user__: dict = None, __event_emitter__: Callable = None, __oauth_token__: dict = None
+        self, include_counts: bool = True, __user__: dict = None, __event_emitter__: Callable = None, __oauth_token__: dict = None, __id__: str = None, __request__: Any = None
     ) -> str:
         """
         List the user's Gmail labels (folders), optionally with email and unread counts.
@@ -1742,7 +2073,7 @@ class Tools:
                 lines.append(f"- {_md(name, 120)}" + (f" - {c.get('MESSAGES', 0)} emails, {c.get('UNSEEN', 0)} unread" if c else ""))
             return "\n".join(lines)
 
-        return await self._run(__user__, __event_emitter__, None, "list labels", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, None, "list labels", run, __oauth_token__, owui=(__id__, __request__))
 
     # ==================== PUBLIC TOOLS: READ ====================
 
@@ -1754,7 +2085,7 @@ class Tools:
         unread_only: bool = False,
         __user__: dict = None,
         __event_emitter__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         List the newest emails in a Gmail view or label. Use for "show my inbox", "my unread emails",
@@ -1787,7 +2118,7 @@ class Tools:
                 out += f"\n\n_More: call again with offset={off + len(rows)}._"
             return out
 
-        return await self._run(__user__, __event_emitter__, None, "list emails", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, None, "list emails", run, __oauth_token__, owui=(__id__, __request__))
 
     async def search_emails(
         self,
@@ -1796,7 +2127,7 @@ class Tools:
         offset: int = 0,
         __user__: dict = None,
         __event_emitter__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         Search the user's Gmail with Gmail's own search syntax, newest first. Searches all mail except Spam and Trash
@@ -1828,10 +2159,10 @@ class Tools:
                 out += f"\n\n_More: call again with offset={off + len(rows)}._"
             return out
 
-        return await self._run(__user__, __event_emitter__, None, "search", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, None, "search", run, __oauth_token__, owui=(__id__, __request__))
 
     async def count_emails(
-        self, query: str = "in:inbox", __user__: dict = None, __event_emitter__: Callable = None, __oauth_token__: dict = None
+        self, query: str = "in:inbox", __user__: dict = None, __event_emitter__: Callable = None, __oauth_token__: dict = None, __id__: str = None, __request__: Any = None
     ) -> str:
         """
         Count emails matching a Gmail search, with how many are unread. Use for "how many emails did I get from X",
@@ -1854,7 +2185,7 @@ class Tools:
             ctx.done = f"{total} email(s)"
             return f"**{total}** email(s) match `{_md(q, 200)}`, of which **{unread}** unread."
 
-        return await self._run(__user__, __event_emitter__, None, "count", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, None, "count", run, __oauth_token__, owui=(__id__, __request__))
 
     async def get_email(
         self,
@@ -1862,7 +2193,7 @@ class Tools:
         mark_as_read: bool = False,
         __user__: dict = None,
         __event_emitter__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         Open one email: sender, recipients, date, labels, attachments and the full body text.
@@ -1919,14 +2250,14 @@ class Tools:
             ctx.done = "Email opened"
             return "\n".join(lines)
 
-        return await self._run(__user__, __event_emitter__, None, "open email", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, None, "open email", run, __oauth_token__, owui=(__id__, __request__))
 
     async def get_thread(
         self,
         email_id: str,
         __user__: dict = None,
         __event_emitter__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         Show a whole Gmail conversation (all messages of the thread, oldest first, quoted history removed).
@@ -1977,7 +2308,7 @@ class Tools:
             ctx.done = f"{len(rows)} message(s)"
             return "\n\n".join(out)
 
-        return await self._run(__user__, __event_emitter__, None, "open thread", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, None, "open thread", run, __oauth_token__, owui=(__id__, __request__))
 
     async def read_emails(
         self,
@@ -1986,7 +2317,7 @@ class Tools:
         max_emails: int = 10,
         __user__: dict = None,
         __event_emitter__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         Read the bodies of several emails at once, for summarising or comparing them. Use for "summarise my unread
@@ -2048,7 +2379,7 @@ class Tools:
             ctx.done = f"{len(items)} email(s) read"
             return "\n\n".join(out)
 
-        return await self._run(__user__, __event_emitter__, None, "read emails", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, None, "read emails", run, __oauth_token__, owui=(__id__, __request__))
 
     # ==================== PUBLIC TOOLS: ATTACHMENTS ====================
 
@@ -2128,7 +2459,7 @@ class Tools:
         attachment: str = "1",
         __user__: dict = None,
         __event_emitter__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         Read the text of an email attachment: PDF, Word (docx), Excel (xlsx), PowerPoint (pptx), CSV, text, HTML,
@@ -2180,7 +2511,7 @@ class Tools:
             return (f"**{_md(pick['name'], 150)}** ({pick['type']}, {_fmt_size(pick['size'])}) from email `{d['row']['id']}`\n\n"
                     + _untrusted(text, "ATTACHMENT CONTENT") + ("\n_Truncated._" if cut else ""))
 
-        return await self._run(__user__, __event_emitter__, None, "read attachment", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, None, "read attachment", run, __oauth_token__, owui=(__id__, __request__))
 
     # ==================== PUBLIC TOOLS: INSIGHTS ====================
 
@@ -2194,7 +2525,7 @@ class Tools:
         limit: int = 15,
         __user__: dict = None,
         __event_emitter__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         A briefing of what arrived in the inbox recently: counts, the emails from real people or marked important
@@ -2260,7 +2591,7 @@ class Tools:
             ctx.done = "Briefing ready"
             return "\n".join(out)
 
-        return await self._run(__user__, __event_emitter__, None, "briefing", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, None, "briefing", run, __oauth_token__, owui=(__id__, __request__))
 
     async def find_emails_needing_reply(
         self,
@@ -2268,7 +2599,7 @@ class Tools:
         limit: int = 20,
         __user__: dict = None,
         __event_emitter__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         Find inbox conversations where someone wrote to the user and the user has not replied yet (the last message
@@ -2322,7 +2653,7 @@ class Tools:
                 out.append(f"\n_Only the newest {cap} emails were checked._")
             return "\n".join(out)
 
-        return await self._run(__user__, __event_emitter__, None, "needs reply", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, None, "needs reply", run, __oauth_token__, owui=(__id__, __request__))
 
     async def mailbox_analytics(
         self,
@@ -2330,7 +2661,7 @@ class Tools:
         top: int = 10,
         __user__: dict = None,
         __event_emitter__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         Statistics about the user's email: volume received and sent, unread rate, top senders and domains,
@@ -2398,7 +2729,7 @@ class Tools:
             ctx.done = "Analysis ready"
             return "\n".join(out)
 
-        return await self._run(__user__, __event_emitter__, None, "analytics", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, None, "analytics", run, __oauth_token__, owui=(__id__, __request__))
 
     async def list_subscriptions(
         self,
@@ -2406,7 +2737,7 @@ class Tools:
         limit: int = 30,
         __user__: dict = None,
         __event_emitter__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         List the newsletters and mailing lists the user receives (senders whose emails have an unsubscribe header),
@@ -2452,7 +2783,7 @@ class Tools:
                 out.append(f"\n_Only the newest {cap} emails were checked._")
             return "\n".join(out)
 
-        return await self._run(__user__, __event_emitter__, None, "subscriptions", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, None, "subscriptions", run, __oauth_token__, owui=(__id__, __request__))
 
     @staticmethod
     def _public_ips(host: str, port: int) -> List[str]:
@@ -2500,7 +2831,7 @@ class Tools:
         __user__: dict = None,
         __event_emitter__: Callable = None,
         __event_call__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         Unsubscribe the user from the mailing list that sent an email, the way Gmail's Unsubscribe button does:
@@ -2565,7 +2896,7 @@ class Tools:
             ctx.done = "Unsubscribed"
             return f"**Unsubscribe email sent** to {_md(to, 150)} for {_md(sender, 150)}. It can take a few days to take effect."
 
-        return await self._run(__user__, __event_emitter__, __event_call__, "unsubscribe", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, __event_call__, "unsubscribe", run, __oauth_token__, owui=(__id__, __request__))
 
     # ==================== COMPOSING HELPERS ====================
 
@@ -2789,7 +3120,7 @@ class Tools:
         __event_emitter__: Callable = None,
         __event_call__: Callable = None,
         __files__: list = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         Write a new email from the user's Gmail. The user sees the full email and confirms before it is sent.
@@ -2820,7 +3151,7 @@ class Tools:
             ctx.done = "Draft saved" if res["status"] == "draft" else "Email sent"
             return self._sent_text(res, "Email")
 
-        return await self._run(__user__, __event_emitter__, __event_call__, "send email", run, __oauth_token__, __files__)
+        return await self._run(__user__, __event_emitter__, __event_call__, "send email", run, __oauth_token__, __files__, owui=(__id__, __request__))
 
     async def reply_to_email(
         self,
@@ -2834,7 +3165,7 @@ class Tools:
         __event_emitter__: Callable = None,
         __event_call__: Callable = None,
         __files__: list = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         Reply to an email in the same Gmail conversation (quotes the original). The user confirms before sending.
@@ -2891,7 +3222,7 @@ class Tools:
             ctx.done = "Draft saved" if res["status"] == "draft" else "Reply sent"
             return self._sent_text(res, "Reply")
 
-        return await self._run(__user__, __event_emitter__, __event_call__, "reply", run, __oauth_token__, __files__)
+        return await self._run(__user__, __event_emitter__, __event_call__, "reply", run, __oauth_token__, __files__, owui=(__id__, __request__))
 
     async def forward_email(
         self,
@@ -2904,7 +3235,7 @@ class Tools:
         __user__: dict = None,
         __event_emitter__: Callable = None,
         __event_call__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         Forward an email to other people, with its attachments. The user confirms before sending.
@@ -2954,7 +3285,7 @@ class Tools:
             ctx.done = "Draft saved" if res["status"] == "draft" else "Forwarded"
             return self._sent_text(res, "Forward")
 
-        return await self._run(__user__, __event_emitter__, __event_call__, "forward", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, __event_call__, "forward", run, __oauth_token__, owui=(__id__, __request__))
 
     async def send_draft(
         self,
@@ -2962,7 +3293,7 @@ class Tools:
         __user__: dict = None,
         __event_emitter__: Callable = None,
         __event_call__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         Send an email that is waiting in Gmail Drafts. The user confirms first. Use list_emails(label="drafts") to
@@ -3005,7 +3336,7 @@ class Tools:
             ctx.done = "Draft sent"
             return self._sent_text(res, "Draft") + extra
 
-        return await self._run(__user__, __event_emitter__, __event_call__, "send draft", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, __event_call__, "send draft", run, __oauth_token__, owui=(__id__, __request__))
 
     # ==================== PUBLIC TOOLS: ORGANISE ====================
 
@@ -3044,7 +3375,7 @@ class Tools:
         __user__: dict = None,
         __event_emitter__: Callable = None,
         __event_call__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         Mark emails as read, unread, starred, unstarred, important or not important. Give IDs or a Gmail query
@@ -3082,7 +3413,7 @@ class Tools:
             ctx.done = f"{t['count']} {verb}"
             return f"**{t['count']} email(s) {verb}.**" + self._result_tail(t)
 
-        return await self._run(__user__, __event_emitter__, __event_call__, "mark", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, __event_call__, "mark", run, __oauth_token__, owui=(__id__, __request__))
 
     async def label_emails(
         self,
@@ -3094,7 +3425,7 @@ class Tools:
         __user__: dict = None,
         __event_emitter__: Callable = None,
         __event_call__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         Add or remove Gmail labels on emails (emails stay where they are; use move_emails to file them out of the inbox).
@@ -3142,7 +3473,7 @@ class Tools:
             return (f"**{t['count']} email(s):** {_md('; '.join(parts), 500)}."
                     + (f"\nCreated label(s): {_md(', '.join(created), 300)}." if created else "") + self._result_tail(t))
 
-        return await self._run(__user__, __event_emitter__, __event_call__, "label", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, __event_call__, "label", run, __oauth_token__, owui=(__id__, __request__))
 
     async def archive_emails(
         self,
@@ -3151,7 +3482,7 @@ class Tools:
         __user__: dict = None,
         __event_emitter__: Callable = None,
         __event_call__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         Archive emails: remove them from the inbox but keep them in All Mail (like Gmail's Archive button).
@@ -3175,7 +3506,7 @@ class Tools:
             ctx.done = f"{t['count']} archived"
             return f"**{t['count']} email(s) archived** (still searchable in All Mail)." + self._result_tail(t)
 
-        return await self._run(__user__, __event_emitter__, __event_call__, "archive", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, __event_call__, "archive", run, __oauth_token__, owui=(__id__, __request__))
 
     async def move_emails(
         self,
@@ -3185,7 +3516,7 @@ class Tools:
         __user__: dict = None,
         __event_emitter__: Callable = None,
         __event_call__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         Move emails like Gmail's "Move to": to the inbox (also restores from Trash or Spam), to Spam (report spam),
@@ -3248,7 +3579,7 @@ class Tools:
             extra = " Gmail will also learn to filter similar emails." if where == "Spam" else ""
             return f"**{t['count']} email(s) moved to {_md(where, 100)}.**{extra}" + self._result_tail(t)
 
-        return await self._run(__user__, __event_emitter__, __event_call__, "move", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, __event_call__, "move", run, __oauth_token__, owui=(__id__, __request__))
 
     async def delete_emails(
         self,
@@ -3258,7 +3589,7 @@ class Tools:
         __user__: dict = None,
         __event_emitter__: Callable = None,
         __event_call__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         Delete emails: move them to Trash (Gmail empties it after 30 days), or delete them forever with
@@ -3307,7 +3638,7 @@ class Tools:
                 return f"**{n} email(s) deleted forever.**" + self._result_tail(t)
             return f"**{n} email(s) moved to Trash.** They can be restored with move_emails(destination=\"inbox\", query=\"in:trash ...\") for 30 days." + self._result_tail(t)
 
-        return await self._run(__user__, __event_emitter__, __event_call__, "delete", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, __event_call__, "delete", run, __oauth_token__, owui=(__id__, __request__))
 
     async def empty_folder(
         self,
@@ -3315,7 +3646,7 @@ class Tools:
         __user__: dict = None,
         __event_emitter__: Callable = None,
         __event_call__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         Permanently delete every email in Trash or Spam. The user must type DELETE to confirm.
@@ -3343,7 +3674,7 @@ class Tools:
             ctx.done = f"{key.title()} emptied"
             return f"**{key.title()} emptied:** {n} email(s) deleted forever."
 
-        return await self._run(__user__, __event_emitter__, __event_call__, "empty folder", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, __event_call__, "empty folder", run, __oauth_token__, owui=(__id__, __request__))
 
     async def manage_label(
         self,
@@ -3353,7 +3684,7 @@ class Tools:
         __user__: dict = None,
         __event_emitter__: Callable = None,
         __event_call__: Callable = None,
-        __oauth_token__: dict = None,
+        __oauth_token__: dict = None, __id__: str = None, __request__: Any = None,
     ) -> str:
         """
         Create, rename or delete a Gmail label. Nested labels use "/" (e.g. "Clients/Acme"). Deleting a label keeps
@@ -3417,4 +3748,4 @@ class Tools:
                 return f"**Label deleted:** {_md(lab['name'], 200)} (its emails were kept)."
             raise UserInputError("action must be create, rename or delete.")
 
-        return await self._run(__user__, __event_emitter__, __event_call__, "manage label", run, __oauth_token__)
+        return await self._run(__user__, __event_emitter__, __event_call__, "manage label", run, __oauth_token__, owui=(__id__, __request__))

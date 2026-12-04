@@ -24,7 +24,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install test dependencies
-        run: python -m pip install --upgrade pip pydantic pytest pyflakes
+        run: python -m pip install --upgrade pip pydantic pytest pyflakes starlette httpx
 
       - name: Compile and lint Tool
         run: |

@@ -195,7 +195,7 @@ def test_strip_quoted():
 def test_config_validation():
     t = gm.Tools()
     mk = lambda **kw: {"id": "u", "valves": gm.Tools.UserValves(**kw)}
-    assert "not connected" in t._get_config(mk())["error"]
+    assert t._get_config(mk())["need_connect"]
     assert "App Password" in t._get_config(mk(gmail_address="me@gmail.com", gmail_app_password="MyNormalPass!1"))["error"]
     assert "time zone" in t._get_config(mk(gmail_address="me@gmail.com", gmail_app_password="a" * 16, timezone="Mars/Base"))["error"]
     ok = t._get_config(mk(gmail_address="Me@Gmail.com", gmail_app_password="abcd efgh ijkl mnop"))
@@ -210,9 +210,9 @@ def test_config_google_sign_in():
     cfg = t._get_config(user, {"access_token": "tok", "scope": "openid email https://mail.google.com/"})
     assert cfg["valid"] and cfg["method"] == "oauth" and cfg["address"] == "me@gmail.com"
     missing = t._get_config(user, {"access_token": "tok", "scope": "openid email profile"})
-    assert "does not include Gmail access" in missing["error"]
+    assert missing["need_connect"] and not missing["valid"]
     t.valves.enable_google_sign_in = False
-    assert "not connected" in t._get_config(user, {"access_token": "tok"})["error"]
+    assert t._get_config(user, {"access_token": "tok"})["need_connect"]
 
 
 def test_recipients_validation():
@@ -230,7 +230,7 @@ def test_recipients_validation():
 def test_every_tool_has_a_docstring_for_each_parameter():
     t = gm.Tools()
     public = [n for n in dir(t) if not n.startswith("_") and callable(getattr(t, n)) and not inspect.isclass(getattr(t, n))]
-    assert len(public) == 27
+    assert len(public) == 29
     for name in public:
         fn = getattr(t, name)
         doc = fn.__doc__ or ""
@@ -267,7 +267,7 @@ def test_google_sign_in_end_to_end(env):
     out = run(env["tool"].test_connection(__user__=env["user"], __oauth_token__=tok))
     assert "Google sign-in" in out and "Sending (SMTP): OK" in out
     bad = run(env["tool"].list_emails(__user__=env["user"], __oauth_token__={"access_token": "expired"}))
-    assert "refused your Google sign-in" in bad
+    assert "refused the Google sign-in token" in bad
 
 
 def test_bad_password_then_cooldown(env):
@@ -728,3 +728,187 @@ def test_one_click_post_real_https(env, server, monkeypatch):
             t._one_click_post("http://localhost/x")
     finally:
         httpd.shutdown()
+
+
+
+# ---------------------------------------------------------------- Connect Gmail (Google OAuth)
+
+
+@pytest.fixture
+def google(server):
+    g = fk.FakeGoogle(server.cert)
+    yield g
+    g.close()
+
+
+class FakeValvesDB:
+    """Stands in for open_webui.models.tools.Tools (async, like 0.13.5)."""
+
+    def __init__(self):
+        self.data = {}
+
+    async def get_user_valves_by_id_and_user_id(self, tool_id, user_id):
+        return dict(self.data.get((tool_id, user_id), {}))
+
+    async def update_user_valves_by_id_and_user_id(self, tool_id, user_id, valves):
+        self.data[(tool_id, user_id)] = dict(valves)
+        return valves
+
+
+@pytest.fixture
+def oauth(env, google, monkeypatch):
+    import sys
+    import types
+
+    from starlette.applications import Starlette
+    from starlette.responses import PlainTextResponse
+    from starlette.routing import Mount
+
+    db = FakeValvesDB()
+    mod = types.ModuleType("open_webui.models.tools")
+    mod.Tools = db
+    for name in ("open_webui", "open_webui.models"):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    monkeypatch.setitem(sys.modules, "open_webui.models.tools", mod)
+
+    async def spa(scope, receive, send):  # Open WebUI's catch-all frontend
+        await PlainTextResponse("SPA index.html")(scope, receive, send)
+
+    app = Starlette(routes=[Mount("/", app=spa)])
+    t = env["tool"]
+    t.valves.google_client_id = "client-123.apps.googleusercontent.com"
+    t.valves.google_client_secret = "secret-xyz"
+    t.valves.public_url = "https://chat.example.com/"
+    t.GOOGLE_TOKEN_URL = google.url + "/token"
+    t.GOOGLE_REVOKE_URL = google.url + "/revoke"
+    env["user"]["valves"] = gm.Tools.UserValves(timezone="UTC")
+    request = types.SimpleNamespace(app=app, headers={}, url=types.SimpleNamespace(scheme="http", netloc="internal:8080"))
+    return {"db": db, "app": app, "request": request, "google": google}
+
+
+def owui_call(env, oauth, fn, **kw):
+    return run(getattr(env["tool"], fn)(__user__=env["user"], __id__="gmail", __request__=oauth["request"], **kw))
+
+
+def state_of(link):
+    from urllib.parse import parse_qs, urlparse
+    return parse_qs(urlparse(link).query)
+
+
+def link_in(text):
+    import re
+    return re.search(r"\[Connect Gmail\]\((https://[^)]+)\)", text).group(1)
+
+
+def test_not_connected_shows_connect_link(env, oauth):
+    out = owui_call(env, oauth, "list_emails")
+    assert "Gmail is not connected yet" in out and "[Connect Gmail](" in out
+    q = state_of(link_in(out))
+    assert q["client_id"] == ["client-123.apps.googleusercontent.com"]
+    assert q["redirect_uri"] == ["https://chat.example.com/gmail-tool/oauth/callback"]
+    assert q["scope"] == ["openid email https://mail.google.com/"]
+    assert q["access_type"] == ["offline"] and q["prompt"] == ["consent"]
+    st = env["tool"]._verify_state(q["state"][0])
+    assert st["u"] == "u1" and st["t"] == "gmail"
+
+
+def test_full_connect_flow_then_use_gmail(env, oauth):
+    from starlette.testclient import TestClient
+
+    link = link_in(owui_call(env, oauth, "connect_gmail"))
+    state = state_of(link)["state"][0]
+    client = TestClient(oauth["app"])
+    assert client.get("/").text == "SPA index.html"  # the frontend still works
+    page = client.get("/gmail-tool/oauth/callback", params={"code": "good-code", "state": state})
+    assert page.status_code == 200 and "Gmail connected as me@gmail.com" in page.text
+    assert page.headers["cache-control"] == "no-store"
+    saved = oauth["db"].data[("gmail", "u1")]
+    assert saved["gmail_connection"] == "refresh-ok" and saved["gmail_address"] == fk.ADDRESS
+    # Open WebUI builds UserValves from the saved values on the next message
+    env["user"]["valves"] = gm.Tools.UserValves(**saved)
+    out = owui_call(env, oauth, "test_connection")
+    assert "Gmail connected" in out and "Sending (SMTP): OK" in out
+    fresh = gm.Tools()  # another worker / after a restart: no cached access token
+    for k, v in env["tool"].valves.model_dump().items():
+        setattr(fresh.valves, k, v)
+    fresh.GOOGLE_TOKEN_URL = env["tool"].GOOGLE_TOKEN_URL
+    out = run(fresh.list_emails(__user__=env["user"], __id__="gmail", __request__=oauth["request"]))
+    assert "7 email(s)" in out
+    assert any(f.get("grant_type") == "refresh_token" for _, f in oauth["google"].requests)
+    assert "You are connected as me@gmail.com" in owui_call(env, oauth, "connect_gmail")
+
+
+def test_callback_rejects_bad_state_denial_and_missing_scope(env, oauth):
+    from starlette.testclient import TestClient
+
+    client = TestClient(oauth["app"])
+    state = state_of(link_in(owui_call(env, oauth, "connect_gmail")))["state"][0]
+    tampered = state[:-3] + ("aaa" if not state.endswith("aaa") else "bbb")
+    assert "invalid or has expired" in client.get("/gmail-tool/oauth/callback", params={"code": "good-code", "state": tampered}).text
+    assert "did not allow access" in client.get("/gmail-tool/oauth/callback", params={"error": "access_denied", "state": state}).text
+    assert "tick the box" in client.get("/gmail-tool/oauth/callback", params={"code": "no-gmail-code", "state": state}).text
+    assert "used already" in client.get("/gmail-tool/oauth/callback", params={"code": "reused-code", "state": state}).text
+    page = client.get("/gmail-tool/oauth/callback", params={"code": "<script>x</script>", "state": "<b>"})
+    assert "<script>" not in page.text and "<b>" not in page.text.split("<body>")[1]
+    assert not oauth["db"].data
+
+
+def test_state_expires(env, oauth, monkeypatch):
+    state = state_of(link_in(owui_call(env, oauth, "connect_gmail")))["state"][0]
+    real = gm.time.time
+    monkeypatch.setattr(gm.time, "time", lambda: real() + 3600)
+    assert env["tool"]._verify_state(state) is None
+
+
+def test_state_from_another_server_secret_is_rejected(env, oauth):
+    state = state_of(link_in(owui_call(env, oauth, "connect_gmail")))["state"][0]
+    env["tool"].valves.google_client_secret = "other-secret"
+    assert env["tool"]._verify_state(state) is None
+
+
+def test_revoked_connection_asks_to_reconnect(env, oauth):
+    env["user"]["valves"] = gm.Tools.UserValves(gmail_address=fk.ADDRESS, gmail_connection="revoked-refresh")
+    out = owui_call(env, oauth, "list_emails")
+    assert "expired or was removed" in out and "[Connect Gmail](" in out
+
+
+def test_pasted_callback_url_fallback(env, oauth):
+    state = state_of(link_in(owui_call(env, oauth, "connect_gmail")))["state"][0]
+    pasted = f"https://chat.example.com/gmail-tool/oauth/callback?state={state}&code=good-code&scope=x"
+    out = owui_call(env, oauth, "connect_gmail", callback_url=pasted)
+    assert "Gmail connected as me@gmail.com" in out
+    other = dict(env["user"], id="someone-else")
+    out2 = run(env["tool"].connect_gmail(callback_url=pasted, __user__=other, __id__="gmail"))
+    assert "does not belong" in out2
+
+
+def test_disconnect(env, oauth):
+    oauth["db"].data[("gmail", "u1")] = {"gmail_connection": "refresh-ok", "gmail_address": fk.ADDRESS, "timezone": "Asia/Karachi"}
+    env["user"]["valves"] = gm.Tools.UserValves(**oauth["db"].data[("gmail", "u1")])
+    out = run(env["tool"].disconnect_gmail(__user__=env["user"], __id__="gmail"))
+    assert "Gmail disconnected" in out and "revoked" in out
+    assert oauth["db"].data[("gmail", "u1")] == {"gmail_connection": "", "gmail_address": "", "timezone": "Asia/Karachi"}
+    assert ("/revoke", {"token": "refresh-ok"}) in oauth["google"].requests
+
+
+def test_no_client_configured_falls_back_to_app_password_help(env, oauth):
+    env["tool"].valves.google_client_id = ""
+    out = owui_call(env, oauth, "list_emails")
+    assert "App Password" in out and "google_client_id" in out and "[Connect Gmail]" not in out
+
+
+def test_route_is_replaced_not_duplicated(env, oauth):
+    for _ in range(3):
+        owui_call(env, oauth, "connect_gmail")
+    other = gm.Tools()
+    other._ensure_route(oauth["app"])
+    paths = [getattr(r, "path", "") for r in oauth["app"].router.routes]
+    assert paths.count("/gmail-tool/oauth/callback") == 1 and paths[0] == "/gmail-tool/oauth/callback"
+
+
+def test_public_url_from_proxy_headers(env, oauth):
+    import types
+    env["tool"].valves.public_url = ""
+    req = types.SimpleNamespace(app=None, headers={"x-forwarded-proto": "https", "host": "mail.example.org"},
+                                url=types.SimpleNamespace(scheme="http", netloc="10.0.0.2:8080"))
+    assert env["tool"]._redirect_uri(req) == "https://mail.example.org/gmail-tool/oauth/callback"

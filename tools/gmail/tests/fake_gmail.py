@@ -613,3 +613,66 @@ class FakeGmail:
         for srv in (self.imap, self.smtp):
             srv.shutdown()
             srv.server_close()
+
+
+class FakeGoogle:
+    """Google's OAuth token and revoke endpoints, over HTTPS with the test certificate."""
+
+    def __init__(self, cert: Path):
+        import http.server
+        import json
+        from urllib.parse import parse_qs
+
+        self.requests = []
+        outer = self
+
+        def id_token(email_addr):
+            enc = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
+            return f"{enc({'alg': 'RS256'})}.{enc({'email': email_addr, 'email_verified': True})}.sig"
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                form = {k: v[0] for k, v in parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode()).items()}
+                outer.requests.append((self.path, form))
+                status, body = 400, {"error": "invalid_request"}
+                if self.path == "/token" and form.get("grant_type") == "authorization_code":
+                    if form.get("client_secret") != "secret-xyz":
+                        status, body = 401, {"error": "invalid_client"}
+                    elif form.get("code") == "good-code":
+                        status, body = 200, {"access_token": OAUTH_TOKEN, "expires_in": 3599, "refresh_token": "refresh-ok",
+                                             "scope": "openid https://mail.google.com/ https://www.googleapis.com/auth/userinfo.email",
+                                             "id_token": id_token(ADDRESS), "token_type": "Bearer"}
+                    elif form.get("code") == "no-gmail-code":
+                        status, body = 200, {"access_token": "x", "expires_in": 3599, "refresh_token": "r2", "scope": "openid email",
+                                             "id_token": id_token(ADDRESS)}
+                    else:
+                        body = {"error": "invalid_grant"}
+                elif self.path == "/token" and form.get("grant_type") == "refresh_token":
+                    if form.get("refresh_token") == "refresh-ok":
+                        status, body = 200, {"access_token": OAUTH_TOKEN, "expires_in": 3599, "scope": "https://mail.google.com/"}
+                    else:
+                        body = {"error": "invalid_grant", "error_description": "Token has been expired or revoked."}
+                elif self.path == "/revoke":
+                    status, body = 200, {}
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *a):
+                pass
+
+        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        ctx.load_cert_chain(cert, Path(cert).with_name("key.pem"))
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.httpd.socket = ctx.wrap_socket(self.httpd.socket, server_side=True)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    @property
+    def url(self):
+        return f"https://localhost:{self.httpd.server_address[1]}"
+
+    def close(self):
+        self.httpd.shutdown()
