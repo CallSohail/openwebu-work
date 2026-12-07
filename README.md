@@ -18,7 +18,7 @@ Every extension is a single Python file you paste into Open WebUI. Each folder h
 
 Open WebUI gives plugins four places to run, and this repository uses all of them.
 
-Filters sit in the chat pipeline. They see the request on its way to the model (`inlet`), each chunk as it streams back (`stream`), and the finished answer (`outlet`). Rich Responses, Rich Visuals, Study Mode and Artifacts mode work this way.
+Filters sit in the chat pipeline. They see the request on its way to the model (`inlet`), each chunk as it streams back (`stream`), and the finished answer (`outlet`). Rich Responses, Rich Visuals, Knowledge Visuals, Study Mode and Artifacts mode work this way.
 
 Tools are functions the model decides to call. Generative UI, the Email Composer, the RAGFlow connector and the Partage (Zimbra) agent are Tools. Generative UI, the Email Composer and the Partage agent answer with HTML embeds, which Open WebUI shows in a sandboxed iframe inside the answer.
 
@@ -34,6 +34,7 @@ Event functions react to things that happen on the server: a sign-up, a login, a
 | [Rich Email Composer](tools/email-composer/) | Tool | 1.0.0 | An editable email card in the chat, with formatting, recipient checks, *Ask for changes*, copy, `.eml` export and a hand-off to the person's own mail app. |
 | [RAGFlow Advanced Connector](tools/ragflow/) | Tool | 3.0.0 | Retrieval from RAGFlow: datasets, multi-query search, document search and knowledge graphs, with sources. |
 | [Partage (Zimbra)](tools/partage-zimbra/) | Tool | 11.0.0 | Email, calendar, tasks and contacts in Zimbra / Partage: read, search, analyse, send (with chat files, send-later), filters, rooms, shared mailboxes, invitations and free-slot finding, with visual cards. Every send, delete or change asks the person first. |
+| [Knowledge Visuals](functions/filters/knowledge-visuals/) | Filter | 1.0.0 | Visual answers for Legacy-mode models with knowledge bases: step-by-step guides, checklists, timelines, flowcharts, charts and comparison cards drawn from the retrieved documents, shown in Open WebUI's own Visualization frame. No switch to Native mode; RAG, citations and streaming are untouched. |
 | [Rich Responses](functions/filters/rich-responses/) | Filter | 1.0.1 | Works out what kind of answer is wanted (explain, compare, how-to, ...), asks the model for a matching structure, and adds icons to headings as they stream. |
 | [Rich Visuals](functions/filters/rich-visuals/) | Filter | 1.1.0 | Real icons in Open WebUI 0.13.4's built-in Visualization: the model places `[[icon:thermometer]]` tokens and the filter turns them, and any emojis, into SVG icons in the visual's text, never in its scripts. Greetings are left alone and it emits no events. |
 | [Study Mode](functions/filters/study-mode/) | Filter | 1.1.0 | Guided learning and Socratic tutoring, with interactive quizzes built from hidden data in the answer. |
@@ -67,6 +68,12 @@ The server never sends mail. *Send* opens the draft in the person's own mail app
 ![RAGFlow connector architecture](tools/ragflow/diagrams/architecture.svg)
 
 The RAGFlow API key stays on the server. Each person can narrow the datasets through their own settings, and the connector removes duplicate chunks before the model sees them.
+
+### [Knowledge Visuals](functions/filters/knowledge-visuals/)
+
+![Knowledge Visuals architecture](functions/filters/knowledge-visuals/diagrams/architecture.svg)
+
+Legacy models can't call the built-in Visualization tool, so the filter calls it for them. The model ends its answer with a small JSON block; the filter hides it while the answer streams, renders it as escaped, theme-aware HTML, and saves it as a `render_visualization` call, so Open WebUI's own sandboxed frame draws it. Earlier visuals are taken out of the history, so the model never sees a tool call.
 
 ### [Rich Responses](functions/filters/rich-responses/)
 
@@ -147,7 +154,7 @@ Open the extension's README for its steps. In short: copy its `.py` file into Op
 | Open WebUI | Extensions |
 | --- | --- |
 | 0.13.0 or newer | Chat Inspector, Chat Gallery, Chat Files, Artifacts, Mods (they use the Tabs panel added in 0.13.0; all tested in a browser on 0.13.0 and 0.13.3) |
-| 0.13.4 or newer | Rich Visuals (it builds on the Visualization tool added in 0.13.4) |
+| 0.13.4 or newer | Rich Visuals and Knowledge Visuals (they build on the Visualization tool added in 0.13.4) |
 | 0.12.0 or newer | Generative UI, Rich Responses |
 | 0.11.3 or newer | Secure Dynamic Onboarding |
 | 0.11.1 or newer | Study Mode, Quick Actions |

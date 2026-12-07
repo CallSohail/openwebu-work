@@ -1,0 +1,31 @@
+name: Validate Knowledge Visuals
+
+on:
+  push:
+    paths:
+      - "functions/filters/knowledge-visuals/**"
+      - ".github/workflows/validate-knowledge-visuals.yml"
+  pull_request:
+    paths:
+      - "functions/filters/knowledge-visuals/**"
+      - ".github/workflows/validate-knowledge-visuals.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: functions/filters/knowledge-visuals
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "pydantic>=2,<3" pytest
+      - run: python -m py_compile knowledge_visuals.py tests/seed.py tests/fake_model.py
+      - run: node --check tests/e2e.mjs
+      - run: python -m pytest -q test_knowledge_visuals.py
