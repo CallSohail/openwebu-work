@@ -28,6 +28,23 @@ The filter skips Native models (Open WebUI's own *Visualizations* switch decides
 3. Leave EveBot's **Function Calling** on **Legacy**. Its knowledge, prompt and provider stay as they are.
 4. Make sure the model behind EveBot supports tool calling (most current OpenAI-compatible models and vLLM or Ollama models with tool support do).
 
+## Better-looking visuals (recommended)
+
+Open WebUI's default tool description asks for flat, minimal layouts and offers no icons, so models often draw a plain list. [`visualization_prompt_template.txt`](visualization_prompt_template.txt) is a production replacement. It keeps every technical rule of the default and adds:
+- a layout for each kind of content: step flow, decision diagram, role workflow, comparison cards, timeline, checklist, key figures, contact cards;
+- 20 inline icons (Lucide, ISC licence), such as wifi, laptop, lock, user and euro;
+- theme-safe styling and a short example.
+
+Paste it into **Admin Panel > Settings > Interface > Visualization prompt**. The filter passes it to the model automatically. It also applies to Native models with Visualizations on.
+
+| Procedure | Decision (dark) |
+| --- | --- |
+| ![A numbered step flow with icons for connecting to eduroam, and an amber warning row.](screenshots/wifi-light.png) | ![A Yes/No decision diagram choosing between eduroam and the guest Wi-Fi, in dark mode.](screenshots/network-dark.png) |
+| **Workflow** | **Comparison (dark)** |
+| ![Four role cards joined by arrows: staff member, first validator, approver, expense claim.](screenshots/mission-light.png) | ![Two comparison cards, annual leave and RTT, with the same rows in each, in dark mode.](screenshots/leave-dark.png) |
+
+These screenshots are the test model's answers drawn in Open WebUI's real frame, to show what the template asks for. A real model's output will vary.
+
 ## Settings
 
 | Valve | Default | What it does |
