@@ -4,9 +4,9 @@ This repository contains independently versioned Open WebUI extensions. Plugin-s
 
 ## 2026-12-07
 
-### Knowledge Visuals 2.0.0
+### Knowledge Visuals 3.0.0
 
-Adds Knowledge Visuals, a filter that lets models on Legacy function calling use Open WebUI 0.13.4's built-in `render_visualization` without switching to Native mode. The model gets Open WebUI's own visualization prompt and writes its HTML in a `<render_visualization>` tag. The filter hides the tag while streaming, checks it with Open WebUI's own validator and saves it as a built-in call, so Open WebUI's own frame draws it. Citations, sources and streaming are kept, and an invalid visual leaves plain text. A first version with its own renderer (1.0.0) was replaced the same day by this much smaller one. 35 unit tests and 27 browser checks on Open WebUI 0.13.4 with a real knowledge base pass.
+Adds Knowledge Visuals, a filter that gives models on Legacy function calling Open WebUI 0.13.4's real built-in `render_visualization` tool. Legacy retrieval keeps putting the knowledge-base documents in the prompt. The filter adds Open WebUI's own tool to the request, the model calls it natively, and Open WebUI's native tool loop and built-in frame draw the visual, exactly as in Native mode. It needs a model that supports tool calling. Two earlier versions, released the same day, rendered visuals themselves (1.0.0) or read them from a tag in the text (2.0.0); this one replaces both. 12 unit tests and 16 browser checks on Open WebUI 0.13.4 with a real knowledge base pass.
 
 ## 2026-11-17
 

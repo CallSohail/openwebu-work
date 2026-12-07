@@ -13,7 +13,8 @@ let passes = 0, failures = 0;
 const check = (ok, label) => { ok ? passes++ : failures++; console.log((ok ? 'ok   ' : 'FAIL ') + label); };
 const log = async () => (await fetch(fake + '/log')).json();
 const api = async (url) => (await fetch(seed.base + url, { headers: { Authorization: 'Bearer ' + seed.user } })).json();
-const answers = (requests) => requests.filter(r => !r.task);
+// The model's answers: streamed, not a background task (Legacy's own tool selection is a separate, non-streamed call)
+const answers = (requests) => requests.filter(r => !r.task && r.stream);
 
 const browser = await chromium.launch();
 const errors = [];
@@ -22,7 +23,7 @@ async function open(model, theme = 'light', width = 1280) {
   const context = await browser.newContext({ viewport: { width, height: 950 }, colorScheme: theme, deviceScaleFactor: shots ? 2 : 1 });
   await context.addInitScript(([token, theme]) => { try { localStorage.token = token; localStorage.theme = theme; } catch {} }, [seed.user, theme]);
   const page = await context.newPage();
-  page.on('console', m => { if (m.type() === 'error' && /Visualization|SyntaxError|ReferenceError|TypeError/.test(m.text())) errors.push(m.text()); });
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   await page.goto(seed.base + '/?models=' + model, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#chat-input', { timeout: 60000 });
   await page.waitForTimeout(1500);
@@ -35,75 +36,43 @@ async function send(page, text) {
   await page.waitForURL(/\/c\//, { timeout: 30000 });
   await page.waitForTimeout(800);
   await page.waitForFunction(() => !document.querySelector('button[aria-label="Stop"], #stop-response-button'), null, { timeout: 60000 }).catch(() => {});
-  await page.waitForTimeout(2500);
+  await page.waitForTimeout(3000);
   return page.url().split('/c/')[1];
 }
-const lastAssistant = (chat) => {
-  const messages = chat?.chat?.history?.messages || {};
-  return messages[chat?.chat?.history?.currentId];
-};
-const frameOf = (page, n = 0) => page.frameLocator('[data-visualization-call] iframe').nth(n);
+const lastAssistant = (chat) => chat?.chat?.history?.messages?.[chat?.chat?.history?.currentId];
+const frameOf = (page) => page.frameLocator('[data-visualization-call] iframe').first();
 const sections = (page) => page.locator('[data-visualization-call]');
 
-/* ---- a procedure question on the Legacy knowledge model: the model's own HTML in the built-in frame ---- */
-let chatId;
+/* ---- a Legacy model with a knowledge base: Legacy RAG, then the real built-in tool ---- */
 {
   const before = (await log()).length;
   const { context, page } = await open('eve-legacy');
-  const streamed = [];
-  // Watch the answer while it streams: the tag and its HTML must never appear on screen
-  const watcher = setInterval(async () => { try { streamed.push(await page.locator('#messages-container').innerText()); } catch {} }, 60);
-  chatId = await send(page, 'How do I register at the university?');
-  clearInterval(watcher);
+  const chatId = await send(page, 'How do I register at the university?');
   const requests = answers((await log()).slice(before));
-  check(requests[0]?.rules && !requests[0]?.tools, 'Legacy model: the instructions reach it and no tools are sent');
-  check(requests[0]?.builtin_prompt, "the instructions are Open WebUI's own render_visualization description");
-  check(requests[0]?.sources, 'the RAG pipeline still ran: the model received <source> context');
-  check(streamed.length > 3 && streamed.every(t => !/render_visualization|<li>|<style|<script/.test(t)), 'the tag never appears while streaming (' + streamed.length + ' snapshots)');
+  check(requests[0]?.sources, 'Legacy RAG ran: the documents are in the prompt');
+  check(requests[0]?.tool_names?.includes('render_visualization') && requests[0]?.viz_desc, "the model is offered Open WebUI's real render_visualization tool, with Open WebUI's own description");
+  check(requests.length >= 2 && requests[1].tool_messages === 1, "Open WebUI's native tool loop ran the call and sent its result back to the model");
   await sections(page).first().waitFor({ timeout: 30000 }).catch(() => {});
-  check(await sections(page).count() === 1, "the visual is shown in Open WebUI's built-in Visualization frame");
-  const frame = frameOf(page);
-  await frame.locator('#steps li').first().waitFor({ timeout: 20000 }).catch(() => {});
-  check(await frame.locator('#steps li').count() === 4, "the frame shows the model's own HTML (four steps)");
-  await frame.locator('#state').filter({ hasText: '4 steps' }).waitFor({ timeout: 10000 }).catch(() => {});
-  check((await frame.locator('#state').innerText().catch(() => '')) === '4 steps', "the model's script ran in the frame");
-  check(/Registration steps/.test(await sections(page).first().innerText()), 'the title from the tag is shown');
-  check(!/incomplete|invalid|could not/i.test(await sections(page).first().innerText()), 'no visualization error is shown');
-  if (shots) await page.screenshot({ path: path.join(shots, 'steps-light.png') });
+  check(await sections(page).count() === 1, "the visual appears in Open WebUI's built-in Visualization frame");
+  await frameOf(page).locator('#state').filter({ hasText: '4 steps' }).waitFor({ timeout: 15000 }).catch(() => {});
+  check((await frameOf(page).locator('#state').innerText().catch(() => '')) === '4 steps', "the model's HTML and script ran in the frame");
   const saved = lastAssistant(await api('/api/v1/chats/' + chatId));
-  const output = saved?.output || [];
-  const call = output.find(i => i.type === 'function_call');
-  const result = output.find(i => i.type === 'function_call_output');
-  check(call?.name === 'render_visualization' && call?.tool_id === 'builtin:render_visualization' && call?.tool_type === 'builtin' && result?.status === 'completed', 'it is saved as a built-in render_visualization call with its result');
-  const savedText = JSON.stringify(output.filter(i => i.type === 'message')) + String(saved?.content || '');
-  check(!/render_visualization/.test(savedText) && /\[1\]/.test(savedText), 'the saved text keeps its citation and has no tag');
+  const call = (saved?.output || []).find(i => i.type === 'function_call');
+  const result = (saved?.output || []).find(i => i.type === 'function_call_output');
+  check(call?.name === 'render_visualization' && call?.tool_id === 'builtin:render_visualization' && result?.status === 'completed', 'it is saved as a completed built-in render_visualization call');
   check(Array.isArray(saved?.sources) && saved.sources.length > 0, 'the citations (sources) are saved with the answer');
-  check(await page.locator('#messages-container').getByText('student-guide', { exact: false }).count() > 0, 'the citation chip is shown under the answer');
-  const own = (saved?.statusHistory || []).filter(s => /visuali/i.test(s.description || ''));
-  check(own.length >= 2 && own.at(-1).done === true && own.at(-1).hidden === true, 'the status line is closed and hidden once the visual is ready');
+  check(/\[1\]/.test(JSON.stringify(saved?.output || []) + (saved?.content || '')), 'the answer text keeps its citation marker');
+  if (shots) await page.screenshot({ path: path.join(shots, 'steps-light.png') });
 
   await page.reload({ waitUntil: 'domcontentloaded' });
   await sections(page).first().waitFor({ timeout: 30000 }).catch(() => {});
-  await frameOf(page).locator('#steps li').first().waitFor({ timeout: 20000 }).catch(() => {});
-  check(await frameOf(page).locator('#steps li').count() === 4, 'after a reload the visual is still there');
+  check(await sections(page).count() === 1, 'after a reload the visual is still there');
 
   const mark = (await log()).length;
   await send(page, 'And a follow up: how much is the CVEC?');
   const next = answers((await log()).slice(mark));
-  check(next[0] && next[0].tool_messages === 0 && next[0].tool_calls === 0, 'on the next turn, no tool call or tool message reaches the Legacy model');
-  check(await sections(page).count() === 1, 'a text-only answer adds no visual');
-  await context.close();
-}
-
-/* ---- HTML wrapped in a code fence, in dark mode ---- */
-{
-  const { context, page } = await open('eve-legacy', 'dark');
-  await send(page, 'Which documents do I need?');
-  const frame = frameOf(page);
-  await frame.locator('#docs input').first().waitFor({ timeout: 20000 }).catch(() => {});
-  check(await frame.locator('#docs input').count() === 3, 'a fenced HTML body is unwrapped and rendered');
-  check(await frame.locator('text=```').count() === 0, 'no fence characters are shown');
-  if (shots) await page.screenshot({ path: path.join(shots, 'checklist-dark.png') });
+  check(next[0]?.sources && next[0]?.tool_names?.includes('render_visualization'), 'on the next turn: RAG again, and the tool again');
+  check(!/error|failed/i.test(await page.locator('#messages-container').innerText()), 'no error is shown in the chat');
   await context.close();
 }
 
@@ -111,45 +80,48 @@ let chatId;
 {
   const { context, page } = await open('eve-legacy', 'light', 420);
   await send(page, 'What are the fees?');
-  const frame = frameOf(page);
-  await frame.locator('canvas').first().waitFor({ timeout: 20000 }).catch(() => {});
+  await frameOf(page).locator('canvas').first().waitFor({ timeout: 20000 }).catch(() => {});
   await page.waitForTimeout(1200);
-  const drawn = await frame.locator('canvas').evaluate(c => c.width > 0 && !!c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(v => v)).catch(() => false);
-  check(drawn, "libraries=\"chartjs\" gives the model Open WebUI's bundled Chart.js and the chart is drawn");
+  const drawn = await frameOf(page).locator('canvas').evaluate(c => c.width > 0 && c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(v => v)).catch(() => false);
+  check(drawn, "a chart is drawn with Open WebUI's bundled Chart.js");
   if (shots) await page.screenshot({ path: path.join(shots, 'chart-mobile.png') });
   await context.close();
 }
 
-/* ---- an invalid visual falls back to plain text ---- */
+/* ---- a Native model is left to Open WebUI ---- */
 {
-  const { context, page } = await open('eve-legacy');
-  const id = await send(page, 'Show the broken example please');
-  check(await sections(page).count() === 0, 'an empty visual is rejected by the built-in validator: no frame');
-  const saved = lastAssistant(await api('/api/v1/chats/' + id));
-  check(/answer in text \[1\]/.test(saved?.content || '') && !/render_visualization/.test(saved?.content || ''), 'and the answer stays clean plain text');
-  await context.close();
-}
-
-/* ---- greetings, and a Native model, are left alone ---- */
-{
-  let before = (await log()).length;
-  let { context, page } = await open('eve-legacy');
-  await send(page, 'Bonjour !');
-  let requests = answers((await log()).slice(before));
-  check(requests.length >= 1 && requests.every(r => !r.rules), 'a greeting reaches the model untouched');
-  check(await sections(page).count() === 0, 'and gets no visual');
-  await context.close();
-
-  before = (await log()).length;
-  ({ context, page } = await open('eve-native'));
+  const before = (await log()).length;
+  const { context, page } = await open('eve-native');
   await send(page, 'How do I register at the university?');
-  requests = answers((await log()).slice(before));
-  check(requests.length >= 1 && requests.every(r => !r.rules), 'a Native-mode model is left alone (legacy_only)');
-  check(await sections(page).count() === 0, 'and its answer is unchanged');
+  const requests = answers((await log()).slice(before));
+  check(requests.length >= 1 && !requests[0].tool_names?.includes('render_visualization'), 'a Native model is left to Open WebUI (its Visualizations switch decides)');
   await context.close();
 }
 
-check(!errors.length, 'no script errors in any visual' + (errors.length ? ': ' + errors[0] : ''));
+/* ---- the Legacy model also has an ordinary tool attached ---- */
+{
+  const admin = { Authorization: 'Bearer ' + seed.admin, 'Content-Type': 'application/json' };
+  const code = [
+    '"""', 'title: Clock', '"""', 'class Tools:', '    def get_time(self) -> str:',
+    '        """Get the current time."""', '        return "12:00"', '',
+  ].join('\n');
+  await fetch(seed.base + '/api/v1/tools/create', { method: 'POST', headers: admin, body: JSON.stringify({ id: 'clock', name: 'Clock', content: code, meta: { description: 'time' }, access_grants: [{ principal_type: 'user', principal_id: '*', permission: 'read' }] }) });
+  const m = await (await fetch(seed.base + '/api/v1/models/model?id=eve-legacy', { headers: admin })).json();
+  m.meta.toolIds = ['clock'];
+  await fetch(seed.base + '/api/v1/models/model/update', { method: 'POST', headers: admin, body: JSON.stringify({ id: m.id, base_model_id: m.base_model_id, name: m.name, meta: m.meta, params: m.params, access_grants: m.access_grants || [] }) });
+  const before = (await log()).length;
+  const { context, page } = await open('eve-legacy');
+  await send(page, 'How do I register at the university?');
+  const requests = answers((await log()).slice(before));
+  check(requests[0]?.sources && requests[0]?.tool_names?.includes('render_visualization') && requests[1]?.tool_messages === 1, 'with another tool attached: RAG, the built-in tool and its result all still reach the model');
+  await frameOf(page).locator('#state').filter({ hasText: '4 steps' }).waitFor({ timeout: 15000 }).catch(() => {});
+  check((await frameOf(page).locator('#state').innerText().catch(() => '')) === '4 steps', 'and the visual is drawn');
+  await context.close();
+}
+
+// A normal user's page also asks for /channels, which Open WebUI refuses with 403; that is not ours
+const real = errors.filter(e => !/favicon|manifest|status of 403/i.test(e));
+check(!real.length, 'no script errors' + (real.length ? ': ' + real[0] : ''));
 await browser.close();
 console.log(`\n${passes} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

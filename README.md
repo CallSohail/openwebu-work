@@ -34,7 +34,7 @@ Event functions react to things that happen on the server: a sign-up, a login, a
 | [Rich Email Composer](tools/email-composer/) | Tool | 1.0.0 | An editable email card in the chat, with formatting, recipient checks, *Ask for changes*, copy, `.eml` export and a hand-off to the person's own mail app. |
 | [RAGFlow Advanced Connector](tools/ragflow/) | Tool | 3.0.0 | Retrieval from RAGFlow: datasets, multi-query search, document search and knowledge graphs, with sources. |
 | [Partage (Zimbra)](tools/partage-zimbra/) | Tool | 11.0.0 | Email, calendar, tasks and contacts in Zimbra / Partage: read, search, analyse, send (with chat files, send-later), filters, rooms, shared mailboxes, invitations and free-slot finding, with visual cards. Every send, delete or change asks the person first. |
-| [Knowledge Visuals](functions/filters/knowledge-visuals/) | Filter | 2.0.0 | Lets Legacy-mode models (such as knowledge-base assistants) use Open WebUI's built-in `render_visualization` without switching to Native mode. The model gets Open WebUI's own visualization prompt and writes the HTML; Open WebUI's own validator and frame show it. RAG, citations and streaming are untouched. |
+| [Knowledge Visuals](functions/filters/knowledge-visuals/) | Filter | 3.0.0 | Gives Legacy-mode models (such as knowledge-base assistants) Open WebUI's real built-in `render_visualization` tool. Legacy retrieval keeps putting the documents in the prompt; the model calls the tool natively and Open WebUI's own tool loop and frame draw the visual. |
 | [Rich Responses](functions/filters/rich-responses/) | Filter | 1.0.1 | Works out what kind of answer is wanted (explain, compare, how-to, ...), asks the model for a matching structure, and adds icons to headings as they stream. |
 | [Rich Visuals](functions/filters/rich-visuals/) | Filter | 1.1.0 | Real icons in Open WebUI 0.13.4's built-in Visualization: the model places `[[icon:thermometer]]` tokens and the filter turns them, and any emojis, into SVG icons in the visual's text, never in its scripts. Greetings are left alone and it emits no events. |
 | [Study Mode](functions/filters/study-mode/) | Filter | 1.1.0 | Guided learning and Socratic tutoring, with interactive quizzes built from hidden data in the answer. |
@@ -73,7 +73,7 @@ The RAGFlow API key stays on the server. Each person can narrow the datasets thr
 
 ![Knowledge Visuals architecture](functions/filters/knowledge-visuals/diagrams/architecture.svg)
 
-Legacy models can't call the built-in Visualization tool, so the filter calls it for them. It gives the model Open WebUI's own visualization prompt and has it write the HTML in a `<render_visualization>` tag. It hides the tag while streaming, checks it with Open WebUI's own validator, and saves it as a built-in call that Open WebUI's own frame draws. Earlier visuals are taken out of the history, so the model never sees a tool call.
+Legacy mode searches the knowledge base on every question; Native mode is what offers built-in tools. The filter combines them. The model stays on Legacy, so its retrieval is unchanged, and the filter adds Open WebUI's own `render_visualization` tool to the request. The model calls it natively, and Open WebUI's native tool loop and built-in frame do the rest.
 
 ### [Rich Responses](functions/filters/rich-responses/)
 

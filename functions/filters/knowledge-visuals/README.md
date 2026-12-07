@@ -1,68 +1,60 @@
 # Knowledge Visuals for Open WebUI
 
-Lets a model on **Legacy** function calling use Open WebUI's built-in `render_visualization`, without switching it to Native mode.
+Gives a model on **Legacy** function calling Open WebUI's real built-in `render_visualization` tool, while it keeps Legacy's document retrieval.
 
-Open WebUI 0.13.4 can draw visuals inside an answer, but only Native models can call its built-in Visualization tool. A documentation assistant such as EveBot often has to stay on Legacy. This filter gives it the same tool. The model gets Open WebUI's own visualization instructions and writes its HTML exactly as a Native model would. Open WebUI's own validator checks it, and its own sandboxed frame draws it. The filter has no renderer, templates or styles of its own.
+In Open WebUI 0.13.4 you have to choose. **Legacy** mode searches a model's knowledge bases on every question and puts the documents in the prompt, which suits a documentation assistant such as EveBot. **Native** mode gives the model built-in tools such as Visualization, but leaves the search to the model. This filter combines the two. EveBot stays on Legacy, so retrieval and citations work as they do now, and the filter adds the built-in visualization tool to the request. The model calls it natively, and Open WebUI's own tool loop and frame handle the call exactly as they would in Native mode. The filter has no renderer, prompt or HTML of its own.
 
-Version v2.0.0. Filter Function. Requires Open WebUI v0.13.4 or later; tested in a browser on v0.13.4.
+Version v3.0.0. Filter Function. Requires Open WebUI v0.13.4 or later and a model that supports tool calling. Tested in a browser on v0.13.4.
 
-| Legacy model, built-in frame | Chart.js on a narrow screen | Dark mode |
-| --- | --- | --- |
-| ![An answer about registering, with a citation, followed by the model's own HTML list of steps in Open WebUI's Visualization frame.](screenshots/steps-light.png) | ![A bar chart of fees per degree drawn with Open WebUI's bundled Chart.js on a 420-pixel-wide screen.](screenshots/chart-mobile.png) | ![A checklist of documents in the Visualization frame, in dark mode.](screenshots/checklist-dark.png) |
+| Legacy model with knowledge, real built-in visual | Chart.js on a narrow screen |
+| --- | --- |
+| ![An answer about registering, with its citation chip, followed by the built-in Visualization frame showing the model's list of steps, a closing sentence and "1 Source".](screenshots/steps-light.png) | ![A bar chart of fees per degree drawn with Open WebUI's bundled Chart.js on a 420-pixel-wide screen.](screenshots/chart-mobile.png) |
 
 ## How it works
 
 ![How Knowledge Visuals works: an architecture diagram.](diagrams/architecture.svg)
 
-1. **`inlet`** acts only for Legacy models, and skips greetings and Open WebUI's background tasks. It adds Open WebUI's own `render_visualization` description to the system prompt: the admin's *Visualization prompt template* if one is set, otherwise the default. It also tells the model to call the tool by writing a tag:
+1. **Legacy RAG runs as before.** Open WebUI searches EveBot's knowledge bases and puts the documents and citation sources in the prompt. The filter doesn't touch this.
+2. **`inlet` adds the built-in tool.** The filter takes `render_visualization` from Open WebUI itself: the same function, the same tool description (the admin's *Visualization prompt template* if set, otherwise Open WebUI's default) and the same tool entry. It adds it to the request's tools and to the tools Open WebUI will run. Open WebUI keeps tools that a filter adds, so the model receives it as a normal tool.
+3. **The model calls it natively.** When a visual helps, following Open WebUI's own instructions, the model writes its answer and makes a `render_visualization` tool call. Open WebUI's native tool loop checks it, runs it, sends the result back to the model and streams the visual into the built-in frame. The visual is saved with the message and is still there after a reload.
+4. **`stream`** puts the tool back in Open WebUI's tool list if Open WebUI rebuilt that list because the model has other tools. Nothing else is changed while the answer streams.
 
-   ```html
-   <render_visualization title="Short title" libraries="chartjs">
-   …HTML fragment…
-   </render_visualization>
-   ```
-
-   Visuals from earlier turns are turned back into plain text, so the Legacy model never sees a tool call. Retrieval, the RAG template and the question are not changed.
-2. **`stream`** hides the tag as it streams, however the chunks are cut, and shows a short "Rendering visualization" status.
-3. **`outlet`** checks the HTML with Open WebUI's own `render_visualization` validator. It then saves it as a real built-in `render_visualization` call with its result, so the browser draws it in the built-in frame and it is still there after a reload. A missing, empty or oversized visual leaves a clean plain-text answer.
-
-When to draw a visual is decided by the model, following Open WebUI's own prompt: use one when it helps, and prefer plain text for simple facts.
+The filter skips Native models (Open WebUI's own *Visualizations* switch decides for them) and background tasks such as titles and tags.
 
 ## Set it up for EveBot
 
 1. In **Admin Panel > Functions**, create a function, paste [`knowledge_visuals.py`](knowledge_visuals.py), then save it and switch it on. Don't make it global.
 2. In **Workspace > Models > EveBot**, tick **Knowledge Visuals** under **Filters** and save.
 3. Leave EveBot's **Function Calling** on **Legacy**. Its knowledge, prompt and provider stay as they are.
+4. Make sure the model behind EveBot supports tool calling (most current OpenAI-compatible models and vLLM or Ollama models with tool support do).
 
 ## Settings
 
 | Valve | Default | What it does |
 | --- | --- | --- |
 | `enabled` | on | Turns the filter off without uninstalling it. |
-| `legacy_only` | on | Act only for Legacy models. Native models can use the built-in tool directly. |
-| `show_status` | on | Show "Rendering visualization" while the visual is written. |
 
 Each person can turn visuals off for themselves in their user valves.
 
 ## Tests
 
-- **35 unit tests** (`test_knowledge_visuals.py`, `pytest`). They pass with or without Open WebUI installed, and cover:
-  - reading the tag, including attributes, code fences, titles and Chart.js;
-  - hiding the tag at every chunk size;
-  - when the filter acts;
-  - removing earlier calls from the history;
-  - the full inlet → stream → outlet flow and the plain-text fallback.
-- **27 browser checks** (`tests/e2e.mjs`, Playwright). They run on a real Open WebUI 0.13.4 with a real knowledge base and retrieval, against a test model (`tests/fake_model.py`) that streams in random 1–7 character pieces. They check that:
-  - the instructions are Open WebUI's own;
-  - the tag never shows while streaming;
-  - the model's HTML and script run in the built-in frame, and Chart.js charts are drawn;
-  - citations are kept;
-  - the visual survives a reload;
-  - no tool call reaches the model on the next turn;
-  - an invalid visual falls back to text;
-  - greetings and Native models are left alone.
+- **12 unit tests** (`test_knowledge_visuals.py`, `pytest`) cover:
+  - adding the tool for Legacy models only, without duplicating it;
+  - keeping a model's other tools;
+  - skipping tasks, Native models and people who turned it off;
+  - doing nothing when Open WebUI's tool can't be loaded;
+  - putting the tool back after Open WebUI rebuilds its list.
+- **16 browser checks** (`tests/e2e.mjs`, Playwright) run on a real Open WebUI 0.13.4 with a real knowledge base and retrieval. They use a tool-calling test model (`tests/fake_model.py`) that streams its tool-call arguments in uneven pieces. They check that:
+  - Legacy retrieval still puts the documents in the prompt;
+  - the model gets Open WebUI's real tool and description;
+  - Open WebUI's native loop runs the call and returns the result;
+  - the visual and its script run in the built-in frame, and Chart.js charts are drawn;
+  - citations are kept, and the visual survives a reload;
+  - the next turn works again;
+  - a model with another tool attached still works;
+  - Native models are left alone.
 
 ## Limits
 
-- The model writes the HTML itself, so the quality and frequency of visuals depend on the model. Small models (around 1–3B parameters) may not follow the format; the answer then stays plain text.
-- One visual per answer.
+- The model must support tool calling. If it doesn't, its provider may ignore the tool or reject the request; turn the filter off for that model.
+- When to draw a visual, and how good it is, is up to the model, as in Native mode.
