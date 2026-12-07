@@ -3,8 +3,8 @@
     python tests/fake_model.py 9995
 
 It serves chat completions and embeddings, so Open WebUI's own RAG pipeline (retrieval, <source> context, citations)
-runs for real. When the Knowledge Visuals rules reached it, it answers like a Legacy-mode model would: the written
-answer with a citation, then a ```visual block, streamed in small, uneven pieces so the fence is cut at awkward places.
+runs for real. When the filter's instructions reached it, it answers like a Legacy-mode model would: the written
+answer with a citation, then a <render_visualization> tag, streamed in small, uneven pieces so the tag is cut at awkward places.
 Without the rules it answers in text only. GET /log returns, for each chat request, what reached the model.
 """
 
@@ -22,31 +22,25 @@ LOG: list = []
 
 VISUALS = {
     "register": ("To register, create your account, pay the CVEC, then upload your documents [1].",
-                 {"type": "steps", "title": "Administrative registration", "lang": "en", "items": [
-                     {"title": "Create your account", "text": "On the student portal [1]"},
-                     {"title": "Pay the CVEC", "text": "103 € online [1]", "tip": "Keep the certificate"},
-                     {"title": "Upload your documents", "warning": "Before 15 July"},
-                     {"title": "Collect your student card", "text": "At the registration office"}],
-                  "followups": ["Which documents do I need?"]}),
-    "inscription": ("Pour vous inscrire : créez votre compte, payez la CVEC puis déposez vos pièces [1].",
-                    {"type": "steps", "title": "Inscription administrative", "lang": "fr", "items": [
-                        {"title": "Créer votre compte", "text": "Sur le portail étudiant [1]"},
-                        {"title": "Payer la CVEC", "text": "103 € en ligne [1]"},
-                        {"title": "Déposer vos pièces", "warning": "Avant le 15 juillet"}]}),
+                 '<render_visualization title="Registration steps">\n'
+                 '<style>.st{display:grid;gap:.5rem;padding:0;list-style:none}.st li{padding:.5rem;border:1px solid var(--owui-border);border-radius:.375rem}</style>\n'
+                 '<ol class="st" id="steps"><li>Create your account on the student portal [1]</li><li>Pay the CVEC: 103 € online [1]</li>'
+                 '<li>Upload your documents before 15 July</li><li>Collect your student card</li></ol>\n'
+                 '<p id="state"></p>\n'
+                 '<script>document.getElementById("state").textContent = document.querySelectorAll("#steps li").length + " steps";</script>\n'
+                 '</render_visualization>'),
     "documents": ("You need your passport, a photo and the CVEC certificate [1].",
-                  {"type": "checklist", "title": "Documents to bring", "items": [
-                      {"text": "Passport or ID card", "required": True}, {"text": "ID photo", "detail": "35 × 45 mm"},
-                      {"text": "CVEC certificate [1]", "required": True}, {"text": "Scholarship notice", "required": False}]}),
-    "decide": ("It depends on where your previous degree comes from [1].",
-               {"type": "flowchart", "title": "Which application route?", "nodes": [
-                   {"id": "s", "label": "Start", "kind": "start"}, {"id": "q", "label": "Is your degree French?", "kind": "decision"},
-                   {"id": "a", "label": "Apply on Parcoursup"}, {"id": "b", "label": "Apply via Campus France"},
-                   {"id": "e", "label": "Enrolled", "kind": "end"}],
-                "edges": [{"from": "s", "to": "q"}, {"from": "q", "to": "a", "label": "Yes"}, {"from": "q", "to": "b", "label": "No"},
-                          {"from": "a", "to": "e"}, {"from": "b", "to": "e"}]}),
+                  '<render_visualization title="Documents to bring">\n```html\n'
+                  '<ul id="docs"><li><label><input type="checkbox"> Passport or ID card</label></li>'
+                  '<li><label><input type="checkbox"> ID photo</label></li><li><label><input type="checkbox"> CVEC certificate [1]</label></li></ul>\n'
+                  '```\n</render_visualization>'),
     "fees": ("Fees are 178 € for a bachelor's year and 254 € for a master's year [1].",
-             {"type": "chart", "title": "Annual fees", "chart": "bar", "labels": ["Bachelor", "Master", "Doctorate"],
-              "series": [{"name": "Fee", "values": [178, 254, 397]}], "unit": "€"}),
+             '<render_visualization title="Annual fees" libraries="chartjs">\n'
+             '<div class="chart-container" style="height:14rem"><canvas id="c" aria-label="Annual fees per degree"></canvas></div>\n'
+             "<script>new Chart(document.getElementById('c'),{type:'bar',data:{labels:['Bachelor','Master','Doctorate'],"
+             "datasets:[{label:'Fee (€)',data:[178,254,397]}]},options:{responsive:true,maintainAspectRatio:false}});</script>\n"
+             '</render_visualization>'),
+    "broken": ("Here is the answer in text [1].", '<render_visualization title="Broken">\n   \n</render_visualization>'),
 }
 
 
@@ -113,7 +107,7 @@ class Handler(BaseHTTPRequestHandler):
         question = last.split("</context>")[-1] if "</context>" in last else last
         # Background tasks (title, tags, follow-ups) are not streamed; the RAG template itself also says "### Task"
         is_task = not body.get("stream") and ("### Task" in everything or "### Guidelines" in everything)
-        LOG.append({"question": question[-300:], "rules": "<knowledge_visuals>" in system, "tools": bool(body.get("tools")),
+        LOG.append({"question": question[-300:], "rules": "<legacy_visualization>" in system, "builtin_prompt": "Render an interactive chart, SVG diagram" in system, "tools": bool(body.get("tools")),
                     "tool_messages": sum(1 for m in messages if m.get("role") == "tool"),
                     "tool_calls": sum(len(m.get("tool_calls") or []) for m in messages if m.get("role") == "assistant"),
                     "sources": "<source" in everything, "task": is_task, "stream": bool(body.get("stream"))})
@@ -125,8 +119,8 @@ class Handler(BaseHTTPRequestHandler):
             for key, (text, visual) in VISUALS.items():
                 if key in folded:
                     reply = text
-                    if "<knowledge_visuals>" in system:
-                        reply += "\n\n```visual\n" + json.dumps(visual, ensure_ascii=False, indent=1) + "\n```\n"
+                    if "<legacy_visualization>" in system:
+                        reply += "\n\n" + visual + "\n"
                     break
             else:
                 if "follow" in folded:

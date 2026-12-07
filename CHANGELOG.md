@@ -4,9 +4,9 @@ This repository contains independently versioned Open WebUI extensions. Plugin-s
 
 ## 2026-12-07
 
-### Knowledge Visuals 1.0.0
+### Knowledge Visuals 2.0.0
 
-Adds Knowledge Visuals, a filter that gives models on Legacy function calling the visuals of Open WebUI 0.13.4's built-in Visualization, without switching to Native mode. The model ends a knowledge-base answer with a small JSON block. The filter hides it while the answer streams, renders a step-by-step guide, checklist, timeline, flowchart, chart, comparison, key figures, cards or table from it, and shows it in Open WebUI's own sandboxed frame. Citations, sources and streaming are kept, small talk is left alone, and the answer falls back to plain text when no valid visual comes. 74 unit tests and 35 browser checks on Open WebUI 0.13.4 with a real knowledge base pass. With Qwen2.5 3B, two of three questions got a valid visual and the third a plain answer.
+Adds Knowledge Visuals, a filter that lets models on Legacy function calling use Open WebUI 0.13.4's built-in `render_visualization` without switching to Native mode. The model gets Open WebUI's own visualization prompt and writes its HTML in a `<render_visualization>` tag. The filter hides the tag while streaming, checks it with Open WebUI's own validator and saves it as a built-in call, so Open WebUI's own frame draws it. Citations, sources and streaming are kept, and an invalid visual leaves plain text. A first version with its own renderer (1.0.0) was replaced the same day by this much smaller one. 35 unit tests and 27 browser checks on Open WebUI 0.13.4 with a real knowledge base pass.
 
 ## 2026-11-17
 
