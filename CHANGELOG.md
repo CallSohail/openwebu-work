@@ -4,6 +4,10 @@ This repository contains independently versioned Open WebUI extensions. Plugin-s
 
 ## 2026-12-07
 
+### Rich Visuals 1.2.0
+
+Works with Legacy models that get the built-in visualization tool from Knowledge Visuals, adds university IT and HR topics with matching icons (Wi-Fi, lock, briefcase, calendar, euro and more), and asks for the layout the content needs (steps, decision diagram, comparison cards, role workflow, timeline, chart) instead of a flat list. 153 unit tests pass, and icons were checked in a browser on a Legacy model in Open WebUI 0.13.4.
+
 ### Knowledge Visuals 3.0.0
 
 Adds Knowledge Visuals, a filter that gives models on Legacy function calling Open WebUI 0.13.4's real built-in `render_visualization` tool. Legacy retrieval keeps putting the knowledge-base documents in the prompt. The filter adds Open WebUI's own tool to the request, the model calls it natively, and Open WebUI's native tool loop and built-in frame draw the visual, exactly as in Native mode. It needs a model that supports tool calling. Two earlier versions, released the same day, rendered visuals themselves (1.0.0) or read them from a tag in the text (2.0.0); this one replaces both. 12 unit tests and 16 browser checks on Open WebUI 0.13.4 with a real knowledge base pass.

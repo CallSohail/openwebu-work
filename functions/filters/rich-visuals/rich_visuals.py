@@ -1,7 +1,7 @@
 """
 title: Rich Visuals
 author: Muhammad Sohail
-version: 1.1.0
+version: 1.2.0
 license: MIT
 required_open_webui_version: 0.13.4
 description: Real icons and better visuals for Open WebUI's built-in Visualization. On questions where a visual helps (weather, comparisons, trends, money, plans, processes, science), it asks the model for an inline visualization and lets it place real SVG icons with short tokens such as [[icon:thermometer]], which it turns into Lucide icons as the answer streams. Emojis become icons in visuals and are left out of text unless asked for. Greetings, thanks and small talk are left alone. It emits no status or events.
@@ -529,6 +529,12 @@ WANTS_VISUAL = re.compile(r"\b(visuali[sz]\w*|visual|chart|graph\w*|plot|diagram
 
 # Topics: words that suggest a visual, and the icons the model may use for them (keywords are folded: lowercase, no accents)
 TOPICS: list[tuple[str, bool, str, list[str]]] = [
+    ("campus_it", True, r"wifi|wi-fi|eduroam|internet|vpn|connect|connexion|connecter|password|mot de passe|account|compte|login|identifiant|"
+     r"email|e-mail|messagerie|mail\b|printer|imprim|moodle|ent\b|intranet|authenti|2fa|mfa",
+     ["wifi", "laptop", "smartphone", "lock", "key", "user", "mail", "shield", "download", "settings", "circle-check"]),
+    ("hr_admin", True, r"leave|conge|rtt|absence|holiday|vacation|contract|contrat|cdd|cdi|vacataire|recruit|recrut|payslip|paie|bulletin|"
+     r"mission|expense|frais|notilus|reimburs|rembours|hr\b|rh\b|human resources|ressources humaines|valid|approv|onboard|teletravail|remote work",
+     ["briefcase", "user", "users", "calendar", "clock", "receipt", "euro", "file-text", "building", "plane", "circle-check"]),
     ("weather", True, r"weather|temperat|forecast|rain|snow|wind|humid|climat|degree|celsius|fahrenheit|meteo|pluie|neige|vent|chaleur|froid|canicule|"
      r"orage|storm|tiempo|lluvia|wetter|regen|sunny|cloudy|nuageux|ensoleill|quel temps|temps (qu.il |)fait|fait.il (chaud|froid|beau)|umbrella|parapluie",
      ["thermometer", "thermometer-sun", "thermometer-snowflake", "sun", "cloud", "cloud-sun", "cloud-rain", "cloud-snow", "cloud-lightning", "droplets",
@@ -615,7 +621,7 @@ VISUALIZATION_TOOL = "render_visualization"
 
 ICON_RULES = """Icons: in the visual's visible text (never in scripts, styles or attributes) write [[icon:name]], e.g. <li>[[icon:thermometer]] 18 °C</li>; it becomes an SVG icon in the text colour. Use icons where they help scanning, not on every line. Colour only what carries meaning (danger #dc2626, warning #d97706, good #16a34a). Never emojis or hand-drawn SVG, and never mention icons in your text. Names: {names}."""
 
-VISUAL_RULES = """A visual helps here: call render_visualization once, compact and flat (key figures, a chart, steps or a table), and keep the explanation in your message."""
+VISUAL_RULES = """A visual helps here: call render_visualization once, with the layout the content needs: numbered steps for a procedure, a Yes/No decision diagram for a choice, side-by-side cards for a comparison, linked role cards for an approval workflow, a timeline for dates, key figures or a chart for numbers. Never a plain bullet list. Keep the explanation in your message, short, without repeating the visual."""
 
 RICH_RULES = """Answer in clear Markdown. Call render_visualization only if a chart, comparison or calculation clearly helps."""
 
@@ -680,10 +686,17 @@ class Filter:
         return ""
 
     @staticmethod
-    def _visualization_available(model: Optional[dict], metadata: Optional[dict]) -> bool:
-        """Open WebUI 0.13.4 offers render_visualization only with native tool calling, in chats from the web page, when the model enables it."""
+    def _visualization_available(model: Optional[dict], metadata: Optional[dict], body: Optional[dict] = None) -> bool:
+        """Open WebUI 0.13.4 offers render_visualization only with native tool calling, in chats from the web page, when the model enables it.
+        A Legacy model can also have it from the Knowledge Visuals filter: already in the request's tools, or that filter is attached to the model."""
         info = (model or {}).get("info") or {}
         meta = info.get("meta") or {}
+        tools = (body or {}).get("tools") if isinstance((body or {}).get("tools"), list) else []
+        if any(((t or {}).get("function") or {}).get("name") == "render_visualization" for t in tools if isinstance(t, dict)):
+            return True
+        params = (metadata or {}).get("params") or {}
+        if params.get("function_calling") == "legacy" and "knowledge_visuals" in (meta.get("filterIds") or []):
+            return True
         if not (meta.get("builtinTools") or {}).get("visualizations", False):
             return False
         if (meta.get("capabilities") or {}).get("builtin_tools", True) is False:
@@ -862,7 +875,7 @@ class Filter:
         if decision["mode"] == "skip":
             return body
         setting = self.valves.visuals if user_valves.visuals == "default" else user_valves.visuals
-        can_visualize = self._visualization_available(__model__, metadata) and setting != "rich_text_only"
+        can_visualize = self._visualization_available(__model__, metadata, body) and setting != "rich_text_only"
         mode = decision["mode"]
         if setting == "prefer" and can_visualize:
             mode = "visual"

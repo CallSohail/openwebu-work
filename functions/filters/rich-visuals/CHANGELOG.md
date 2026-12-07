@@ -5,6 +5,17 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 Released as `rich-visuals-v<version>`. See [RELEASING.md](../../../RELEASING.md) for the release process.
 
+## [1.2.0] - 2026-12-07
+
+### Added
+
+- Works with Legacy models that get the built-in visualization tool from the Knowledge Visuals filter: when the request already offers `render_visualization`, or Knowledge Visuals is attached to a Legacy model.
+- Topics for university IT (Wi-Fi, eduroam, accounts, passwords, email) and HR and administration (leave, RTT, contracts, missions, expense claims, approvals), in English and French, with matching icons.
+
+### Changed
+
+- The visual rule now asks for the layout the content needs (numbered steps, a decision diagram, comparison cards, a role workflow, a timeline, figures or a chart) instead of a flat list, and keeps the text short.
+
 ## [1.1.0] - 2026-11-17
 
 ### Fixed

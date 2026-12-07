@@ -112,6 +112,40 @@ def test_legacy_function_calling_counts_as_no_visualization():
     assert "render_visualization" not in system_of(b)
 
 
+LEGACY_META = {**META, "params": {"function_calling": "legacy"}}
+
+
+def test_legacy_model_given_the_tool_by_knowledge_visuals_gets_icons():
+    f = rv.Filter()
+    b = body("How do I connect to eduroam?")
+    b["tools"] = [{"type": "function", "function": {"name": "render_visualization"}}]
+    system = system_of(run(f.inlet(b, __metadata__=LEGACY_META, __model__=PLAIN_MODEL)))
+    assert "render_visualization" in system and "[[icon:" in system and "wifi" in system and "numbered steps" in system
+
+
+def test_legacy_model_with_knowledge_visuals_attached_gets_icons_whatever_the_filter_order():
+    f = rv.Filter()
+    model = {"id": "m", "info": {"meta": {"filterIds": ["knowledge_visuals"]}}}
+    system = system_of(run(f.inlet(body("Comment poser un congé RTT ?"), __metadata__=LEGACY_META, __model__=model)))
+    assert "render_visualization" in system and "calendar" in system
+
+
+def test_legacy_model_without_knowledge_visuals_stays_text_only():
+    f = rv.Filter()
+    model = {"id": "m", "info": {"meta": {"filterIds": ["other"]}}}
+    system = system_of(run(f.inlet(body("How do I connect to eduroam?"), __metadata__=LEGACY_META, __model__=model)))
+    assert "render_visualization" not in system
+
+
+@pytest.mark.parametrize("text, first", [
+    ("How do I connect to eduroam?", "wifi"), ("Comment me connecter au wifi ?", "wifi"), ("I forgot my account password", "wifi"),
+    ("How do I submit a mission expense claim in Notilus?", "briefcase"), ("Différence entre congé annuel et RTT ?", "briefcase"),
+])
+def test_university_it_and_hr_questions_get_matching_icons(text, first):
+    decision = rv.classify(text)
+    assert decision["mode"] == "visual" and decision["icons"][0] == first and all(i in rv.ICONS for i in decision["icons"])
+
+
 def test_inlet_leaves_greetings_tasks_and_opted_out_people_untouched():
     f = rv.Filter()
     for b, kwargs in [

@@ -27,5 +27,5 @@ filters/
 | --- | --- | --- | --- |
 | [Knowledge Visuals](knowledge-visuals/) | 3.0.0 | [CHANGELOG](knowledge-visuals/CHANGELOG.md) | Open WebUI's real built-in `render_visualization` tool for Legacy-mode models, with Legacy retrieval kept |
 | [Rich Responses](rich-responses/) | 1.0.1 | [CHANGELOG](rich-responses/CHANGELOG.md) | ChatGPT-style streamed answers: intent-aware structure, live heading icons, callouts, tables and diagrams |
-| [Rich Visuals](rich-visuals/) | 1.1.0 | [CHANGELOG](rich-visuals/CHANGELOG.md) | Real icons and better visuals for Open WebUI 0.13.4's built-in Visualization; skips greetings, emits no events |
+| [Rich Visuals](rich-visuals/) | 1.2.0 | [CHANGELOG](rich-visuals/CHANGELOG.md) | Real icons and better visuals for Open WebUI 0.13.4's built-in Visualization; skips greetings, emits no events |
 | [Study Mode](study-mode/) | 1.1.0 | [CHANGELOG](study-mode/CHANGELOG.md) | Adaptive tutoring and interactive learning for existing models |

@@ -25,25 +25,15 @@ The filter skips Native models (Open WebUI's own *Visualizations* switch decides
 
 1. In **Admin Panel > Functions**, create a function, paste [`knowledge_visuals.py`](knowledge_visuals.py), then save it and switch it on. Don't make it global.
 2. In **Workspace > Models > EveBot**, tick **Knowledge Visuals** under **Filters** and save.
-3. Leave EveBot's **Function Calling** on **Legacy**. Its knowledge, prompt and provider stay as they are.
-4. Make sure the model behind EveBot supports tool calling (most current OpenAI-compatible models and vLLM or Ollama models with tool support do).
+3. Optionally also tick **Rich Visuals** for icons and better layouts (see below).
+4. Leave EveBot's **Function Calling** on **Legacy**. Its knowledge, prompt and provider stay as they are.
+5. Make sure the model behind EveBot supports tool calling (most current OpenAI-compatible models and vLLM or Ollama models with tool support do).
 
-## Better-looking visuals (recommended)
+## Icons and layouts: add Rich Visuals (recommended)
 
-Open WebUI's default tool description asks for flat, minimal layouts and offers no icons, so models often draw a plain list. [`visualization_prompt_template.txt`](visualization_prompt_template.txt) is a production replacement. It keeps every technical rule of the default and adds:
-- a layout for each kind of content: step flow, decision diagram, role workflow, comparison cards, timeline, checklist, key figures, contact cards;
-- 20 inline icons (Lucide, ISC licence), such as wifi, laptop, lock, user and euro;
-- theme-safe styling and a short example.
+Attach [Rich Visuals](../rich-visuals/) to the same model. It adds two short lines to the prompt: which layout fits the question (numbered steps, a decision diagram, comparison cards, a role workflow, a timeline or a chart), and the names of about 15 icons that fit the topic, such as wifi, laptop and lock for IT questions or briefcase, calendar and euro for HR questions. The model writes `[[icon:wifi]]`, and Rich Visuals turns it into a real SVG icon in the visual. Keep Open WebUI's default *Visualization prompt*; no long prompt is needed.
 
-Paste it into **Admin Panel > Settings > Interface > Visualization prompt**. The filter passes it to the model automatically. It also applies to Native models with Visualizations on.
-
-| Procedure | Decision (dark) |
-| --- | --- |
-| ![A numbered step flow with icons for connecting to eduroam, and an amber warning row.](screenshots/wifi-light.png) | ![A Yes/No decision diagram choosing between eduroam and the guest Wi-Fi, in dark mode.](screenshots/network-dark.png) |
-| **Workflow** | **Comparison (dark)** |
-| ![Four role cards joined by arrows: staff member, first validator, approver, expense claim.](screenshots/mission-light.png) | ![Two comparison cards, annual leave and RTT, with the same rows in each, in dark mode.](screenshots/leave-dark.png) |
-
-These screenshots are the test model's answers drawn in Open WebUI's real frame, to show what the template asks for. A real model's output will vary.
+![An eduroam answer on a Legacy model, in dark mode: numbered steps in the built-in frame, each with a real icon (download, wifi, lock, warning).](screenshots/eduroam-icons-dark.png)
 
 ## Settings
 

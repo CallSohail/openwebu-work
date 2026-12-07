@@ -4,7 +4,7 @@ Open WebUI 0.13.4 can draw visuals inside an answer: the built-in Visualization 
 
 Rich Visuals fixes that. Ask about the temperature in Paris this week and the answer comes back with a real thermometer, a rain cloud and a sun, in the colour of the text around them. A storm warning can come back in red, because the model uses colour only when it means something. Say "bonjour" and nothing changes.
 
-Version v1.1.0. Filter Function. Requires Open WebUI v0.13.4 or later, the release that added Visualization; tested in a browser on v0.13.4.
+Version v1.2.0. Filter Function. Requires Open WebUI v0.13.4 or later, the release that added Visualization; tested in a browser on v0.13.4.
 
 | Light | Dark |
 | --- | --- |
@@ -49,7 +49,7 @@ A Filter's `stream` hook sees every chunk from the model before Open WebUI proce
 1. Open **Admin Panel > Functions**, create a function and paste [`rich_visuals.py`](rich_visuals.py). Save and enable it.
 2. Make it global (the globe switch), or add it to the models that should use it.
 3. For each of those models, open **Workspace > Models**, edit the model, and under **Builtin Tools** turn on **Visualizations**. It is off by default.
-4. Keep the model's function calling on **Native** (the default). In *Legacy* mode Open WebUI offers no built-in tools, and Rich Visuals only tidies the text.
+4. Keep the model's function calling on **Native** (the default). In *Legacy* mode Open WebUI offers no built-in tools, so Rich Visuals only tidies the text, unless the model also has the [Knowledge Visuals](../knowledge-visuals/) filter, which gives Legacy models the built-in tool; then Rich Visuals works as on Native.
 
 Without step 3 the filter still keeps answers clean and emoji-free, but there are no visuals to put icons in.
 
