@@ -579,3 +579,54 @@ def test_legacy_visuals_respect_rich_text_only():
     f.valves.visuals = "rich_text_only"
     b = run(f.inlet(body("Compare Python and Java"), __metadata__=LEGACY_META, __model__=VIZ_MODEL))
     assert "```visual" not in system_of(b)
+
+
+# ------------------------------------------------------------- Responses API connections
+
+def responses_events(arguments, size, name="render_visualization", with_done=True):
+    events = [{"type": "response.output_item.added", "output_index": 1,
+               "item": {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": name, "arguments": ""}}]
+    events += [{"type": "response.function_call_arguments.delta", "item_id": "fc_1", "output_index": 1, "delta": arguments[i:i + size]}
+               for i in range(0, len(arguments), size)]
+    if with_done:
+        events.append({"type": "response.function_call_arguments.done", "item_id": "fc_1", "output_index": 1, "arguments": arguments})
+    events.append({"type": "response.output_item.done", "output_index": 1,
+                   "item": {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": name, "arguments": arguments}})
+    return events
+
+
+def rebuild(f, events):
+    """Rebuild the call's arguments the way Open WebUI does: deltas appended, then replaced by the final item."""
+    args = ""
+    final = None
+    for e in events:
+        e = run(f.stream(e, __metadata__=META))
+        if e["type"] == "response.function_call_arguments.delta":
+            args += e["delta"]
+        elif e["type"] == "response.output_item.done":
+            final = e["item"]["arguments"]
+    return args, final
+
+
+@pytest.mark.parametrize("size", [1, 4, 13, 1000])
+def test_responses_api_visuals_get_real_icons(size):
+    arguments = json.dumps({"title": "UEVE Wi-Fi", "html": "<li>[[icon:wifi]] Connect to UEVE</li><script>let a='[[icon:x]]'</script>"})
+    f = armed_filter("How do I connect to the UEVE Wi-Fi, step by step?")
+    streamed, final = rebuild(f, responses_events(arguments, size))
+    for args in (streamed, final):
+        html = json.loads(args)["html"]
+        assert "owui-icon-wifi" in html and "[[icon" not in html and "let a=''" in html
+
+
+def test_responses_api_without_arguments_done_still_gets_icons_in_the_final_item():
+    arguments = json.dumps({"title": "t", "html": "[[icon:sun]] x"})
+    f = armed_filter()
+    _, final = rebuild(f, responses_events(arguments, 5, with_done=False))
+    assert "owui-icon-sun" in json.loads(final)["html"]
+
+
+def test_responses_api_other_tools_are_untouched():
+    arguments = json.dumps({"query": "[[icon:sun]]"})
+    f = armed_filter()
+    streamed, final = rebuild(f, responses_events(arguments, 5, name="search_web"))
+    assert streamed == arguments and final == arguments

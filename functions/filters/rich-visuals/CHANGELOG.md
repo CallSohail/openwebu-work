@@ -5,6 +5,12 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 Released as `rich-visuals-v<version>`. See [RELEASING.md](../../../RELEASING.md) for the release process.
 
+## [1.3.0] - 2026-12-08
+
+### Fixed
+
+- Icons showed as plain `[[icon:…]]` text on connections that use the Responses API. Open WebUI 0.14 passes those streams to filters as `response.function_call_arguments.*` and `response.output_item.*` events, which the filter did not read. It now holds the visual's argument deltas, sends the finished arguments once with the icons in, and puts the same arguments in the final output item. Other tools are untouched.
+
 ## [1.2.0] - 2026-12-08
 
 ### Added

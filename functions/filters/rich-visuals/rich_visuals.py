@@ -1,7 +1,7 @@
 """
 title: Rich Visuals
 author: Muhammad Sohail
-version: 1.2.0
+version: 1.3.0
 license: MIT
 required_open_webui_version: 0.13.4
 description: Real icons and better visuals for Open WebUI's built-in Visualization. On questions where a visual helps (weather, comparisons, trends, money, plans, processes, science), it asks the model for an inline visualization and lets it place real SVG icons with short tokens such as [[icon:thermometer]], which it turns into Lucide icons as the answer streams. Emojis become icons in visuals and are left out of text unless asked for. With Legacy function calling, where Open WebUI offers no Visualization tool, the model writes the visual in a ```visual block and the filter shows it inline in the same way. Greetings, thanks and small talk are left alone.
@@ -961,6 +961,55 @@ class Filter:
                 call["buffer"] = []
                 function["arguments"] = out
 
+    def _feed_response_call(self, state: dict, event: dict) -> None:
+        """Responses API: hold render_visualization's argument deltas, then send them once, with the icons in.
+
+        Open WebUI appends each response.function_call_arguments.delta to the call's arguments, and replaces the whole
+        call with the item of response.output_item.done. So the deltas are held (sent empty), the closing
+        response.function_call_arguments.done becomes one delta with the finished arguments, and the final item gets
+        the same arguments."""
+        calls = state.setdefault("rcalls", {})
+        etype = event.get("type")
+        item = event.get("item") if isinstance(event.get("item"), dict) else {}
+        key = event.get("item_id") or item.get("id") or f"index:{event.get('output_index')}"
+        if etype == "response.output_item.added":
+            if item.get("type") == "function_call" and item.get("name") == VISUALIZATION_TOOL:
+                calls[key] = {"buffer": [], "size": 0, "mode": "hold", "out": None}
+            return
+        call = calls.get(key)
+        if etype == "response.output_item.done":
+            if item.get("type") != "function_call" or item.get("name") != VISUALIZATION_TOOL or not isinstance(item.get("arguments"), str):
+                return
+            if call and call.get("out") is not None:
+                item["arguments"] = call["out"]
+            elif not call or call["mode"] != "pass":
+                out = transform_arguments(item["arguments"], state["emoji_icons"])
+                if out is not None:
+                    item["arguments"] = out
+            return
+        if not call:
+            return
+        if etype == "response.function_call_arguments.delta" and isinstance(event.get("delta"), str):
+            if call["mode"] != "hold":
+                return
+            call["buffer"].append(event["delta"])
+            call["size"] += len(event["delta"])
+            if call["size"] > MAX_ARGUMENTS:
+                # Far beyond what Visualization accepts: give it back as it came
+                call["mode"] = "pass"
+                event["delta"] = "".join(call["buffer"])
+                call["buffer"] = []
+            else:
+                event["delta"] = ""
+        elif etype == "response.function_call_arguments.done" and call["mode"] == "hold":
+            raw = event.get("arguments") if isinstance(event.get("arguments"), str) else "".join(call["buffer"])
+            out = transform_arguments(raw, state["emoji_icons"])
+            call.update(mode="done", buffer=[], out=out if out is not None else raw)
+            # Open WebUI has nothing yet for this call: send the finished arguments as its one delta
+            event["type"] = "response.function_call_arguments.delta"
+            event["delta"] = call["out"]
+            event.pop("arguments", None)
+
     def _finish_calls(self, state: dict, c_index: int, delta: dict) -> None:
         """At the end of a choice, anything still held goes out: transformed when it is valid JSON, otherwise exactly as it came."""
         for slot, call in state["calls"].items():
@@ -1075,9 +1124,12 @@ class Filter:
                     if rest:
                         delta["content"] = (delta.get("content") or "") + rest
                     choice["delta"] = delta
-            # Responses API text, should a provider's events reach the filter as they are
-            if event.get("type") == "response.output_text.delta" and isinstance(event.get("delta"), str):
+            # Responses API events, which reach the filter as they are when a connection uses the Responses API
+            etype = event.get("type")
+            if etype == "response.output_text.delta" and isinstance(event.get("delta"), str):
                 event["delta"] = self._feed_text(state, f"rtext:{event.get('item_id') or 0}", event["delta"])
+            elif isinstance(etype, str) and (etype.startswith("response.function_call_arguments.") or etype.startswith("response.output_item.")):
+                self._feed_response_call(state, event)
         except Exception:
             # Never break an answer: on any surprise, pass the chunk through as it came
             return event
