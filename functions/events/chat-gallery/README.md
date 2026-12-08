@@ -2,7 +2,7 @@
 
 Images in Open WebUI end up scattered through long chats. Chat Gallery puts them in one place: a **Gallery** tab that shows every image in the current chat as a grid, and a second view, **My images**, with every image you have uploaded or generated in any chat. Open an image to zoom in, read how it was made, copy it, download it, attach it to your next message, or jump back to the message it came from.
 
-Version v1.1.0. Event Function. Requires Open WebUI v0.13.0 or later, the release that added the Tabs panel; tested in a browser on v0.13.0 and v0.13.3.
+Version v1.1.1. Event Function. Requires Open WebUI v0.13.0 or later, the release that added the Tabs panel; tested in a browser on v0.13.0 and v0.13.3.
 
 This is a maintained fork of Chat Gallery 1.0.0 by [@G30](https://openwebui.com/u/g30). The [changelog](CHANGELOG.md) lists what changed. The main differences: it is useful on a server with no image generation, people without a + menu can open it, the grid uses small pictures, it speaks French, and a flaw that could send the sign-in token to another site is fixed.
 

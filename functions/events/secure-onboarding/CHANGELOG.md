@@ -5,6 +5,12 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 Released as `secure-onboarding-v<version>`. See [RELEASING.md](../../../RELEASING.md) for the release process.
 
+## [9.3.1] - 2026-12-08
+
+### Fixed
+
+- **Open WebUI 0.14.0.** Welcome chats are created and refreshed again on sign-up and sign-in. 0.14.0 renamed the events `auth.signup` and `auth.login` to `auth.signed_up` and `auth.logged_in`; both the new and the old names are handled, so older Open WebUI versions keep working.
+
 ## [9.3.0] - 2026-09-25
 
 ### Added

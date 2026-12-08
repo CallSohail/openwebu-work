@@ -61,7 +61,7 @@ class SecureOnboardingTests(unittest.IsolatedAsyncioTestCase):
 
     def test_metadata_and_safe_defaults(self):
         source = MODULE_PATH.read_text(encoding="utf-8")
-        self.assertIn("version: 9.3.0", source)
+        self.assertIn("version: 9.3.1", source)
         self.assertIn("required_open_webui_version: 0.11.3", source)
         self.assertIn("author: CallSohail", source)
         self.assertFalse(self.event.valves.production_enabled)
@@ -320,6 +320,26 @@ class SecureOnboardingTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.event._ensure_guide.assert_awaited_once()
+
+    async def test_signup_and_login_events_use_new_and_old_names(self):
+        self.event.valves.production_enabled = True
+        self.event.valves.create_on_signup = True
+        self.event._allowed_target = AsyncMock(return_value=True)
+        self.event._ensure_guide = AsyncMock(return_value="created")
+        self.event._handle_login = AsyncMock()
+        actor = {"actor": {"type": "user", "id": "user-1"}}
+
+        for name in ("auth.signed_up", "auth.signup"):
+            self.event._ensure_guide.reset_mock()
+            await self.event.event(actor, __event_name__=name)
+            self.event._ensure_guide.assert_awaited_once_with(
+                "user-1", None, None, source=name, allow_create=True, assign_group=True
+            )
+
+        for name in ("auth.logged_in", "auth.login"):
+            self.event._handle_login.reset_mock()
+            await self.event.event(actor, __event_name__=name)
+            self.event._handle_login.assert_awaited_once_with("user-1", None, None)
 
     def test_marker_validation_requires_owned_chat_ids(self):
         self.assertFalse(self.event._marker_valid(None))

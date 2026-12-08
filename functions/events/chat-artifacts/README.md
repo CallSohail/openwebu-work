@@ -2,7 +2,7 @@
 
 When a model writes something you'd keep (a document, a slide deck, a spreadsheet, a diagram, a web page, an app), it shouldn't stay buried in the chat as code. **Artifacts** opens it in a panel beside the chat, the way Claude does: running, readable and editable, with every version the model has made of it, ready to download or ask the model to change. Ordinary answers stay ordinary: only what you ask to create becomes an artifact.
 
-Version v1.4.0. Event Function, with an optional companion Filter, **Artifacts mode**. Requires Open WebUI v0.13.0 or later; tested in a browser on v0.13.0 and v0.13.3. It replaces Chat Canvas.
+Version v1.4.1. Event Function, with an optional companion Filter, **Artifacts mode**. Requires Open WebUI v0.13.0 or later; tested in a browser on v0.13.0 and v0.13.3. It replaces Chat Canvas.
 
 | A web page, beside the chat | Slides, in dark mode | A spreadsheet with formulas |
 | --- | --- | --- |

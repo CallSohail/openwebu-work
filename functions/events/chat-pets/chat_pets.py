@@ -2,7 +2,7 @@
 title: Chat Pets
 description: A companion that lives on Open WebUI's message box, the way ChatGPT's pets do. Each person picks one of six animals or makes their own. It follows what the AI does live (web search, documents, notes, memory, tasks, calendar, automations, code, images, skills, sub-agents), reacts to errors, warnings and lost connections, announces automations and calendar reminders, and offers shortcuts for its job. Admins choose who gets a pet by role, group or person.
 author: CallSohail
-version: 2.0.0
+version: 2.0.1
 license: MIT
 required_open_webui_version: 0.13.0
 """
@@ -204,17 +204,18 @@ async def reload_on_event(
         await reload_publish(app, False, f"function_{subject_id}")
 
     is_own = subject_id == RELOAD_FUNCTION_ID
-    if is_own and event_name == "function.disable_started":
+    # function.disable_started/enable_started: old names up to Open WebUI 0.13.5, remove them in a future version.
+    if is_own and event_name in ("function.disabling", "function.disable_started"):
         state["active"] = False
         state["disabled"] = True
         await reload_publish(app, False)
         return
-    if is_own and event_name == "function.enable_started":
+    if is_own and event_name in ("function.enabling", "function.enable_started"):
         state["disabled"] = False
     elif state.get("disabled"):
         # Events read the function list before is_active commits and still arrive.
         return
-    if is_own and event_name == "function.valves_updated":
+    if is_own and event_name in ("function.valves_updated", "function.updated"):
         await reload_publish(app, True)
 
     current = state.get("active") and state.get("exec_id") == RELOAD_EXEC_ID
@@ -1022,11 +1023,11 @@ LOADER_SCRIPT = r"""
     [/(knowledge|chat_files|view_file|grep_.*files|query_.*files|list_.*files|retriev|document|rag)/, 'read'],
     [/note/, 'note'],
     [/memor/, 'memory'],
-    [/^(create_tasks|update_task)$/, 'tasks'],
+    [/^(write_todos|manage_task|search_tasks|create_tasks|update_task|create_todos|update_todo)$/, 'tasks'],
     [/automation/, 'automation'],
     [/(calendar|availability|meeting|slot|room|invitation)/, 'calendar'],
     [/^timer$/, 'timer'],
-    [/(execute_code|code_interpreter|run_code|python|terminal|shell|jupyter|execute)/, 'code'],
+    [/(execute_code|run_program|code_interpreter|run_code|python|terminal|shell|jupyter|execute)/, 'code'],
     [/(image|video|draw|paint|picture|photo)/, 'image'],
     [/^(delegate_task|send_message)$|agent/, 'agents'],
     [/skill/, 'skill'],

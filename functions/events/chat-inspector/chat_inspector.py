@@ -2,7 +2,7 @@
 title: Chat Inspector
 description: Context, in the chat's ⋯ menu: a pop-up showing how much of the model's context window the chat uses, Claude-style, with a grid of what fills it, the model's own token counts, every tool call, web search and source it used, and a warning before it overflows.
 author: Muhammad Sohail
-version: 1.2.0
+version: 1.2.1
 license: MIT
 required_open_webui_version: 0.13.0
 """
@@ -203,17 +203,18 @@ async def reload_on_event(
         await reload_publish(app, False, f"function_{subject_id}")
 
     is_own = subject_id == RELOAD_FUNCTION_ID
-    if is_own and event_name == "function.disable_started":
+    # function.disable_started/enable_started: old names up to Open WebUI 0.13.5, remove them in a future version.
+    if is_own and event_name in ("function.disabling", "function.disable_started"):
         state["active"] = False
         state["disabled"] = True
         await reload_publish(app, False)
         return
-    if is_own and event_name == "function.enable_started":
+    if is_own and event_name in ("function.enabling", "function.enable_started"):
         state["disabled"] = False
     elif state.get("disabled"):
         # Events read the function list before is_active commits and still arrive.
         return
-    if is_own and event_name == "function.valves_updated":
+    if is_own and event_name in ("function.valves_updated", "function.updated"):
         await reload_publish(app, True)
 
     current = state.get("active") and state.get("exec_id") == RELOAD_EXEC_ID
@@ -885,25 +886,26 @@ LOADER_SCRIPT = r"""
   // Open WebUI saves a native tool call as a function_call item and its result as a function_call_output with the
   // same call_id. The kind of tool isn't saved, so it is told from the name: the built-ins below, the workspace
   // tools and tool servers this person can see, and MCP servers, whose tools are named "<server id>_<tool>".
+  // Names from Open WebUI 0.14.0 come first; the older names stay so chats saved before the upgrade still sort.
   const BUILTIN_TOOLS = {
     time: ['get_current_timestamp', 'calculate_timestamp'],
     web: ['search_web', 'fetch_url'],
     knowledge: ['kb_exec', 'list_knowledge', 'list_knowledge_bases', 'search_knowledge_bases', 'query_knowledge_bases', 'search_knowledge_files', 'query_knowledge_files', 'grep_knowledge_files', 'view_knowledge_file'],
     files: ['list_chat_files', 'query_chat_files', 'grep_chat_files', 'view_file', 'display_file'],
     memory: ['search_memories', 'list_memory_paths', 'read_memory_path', 'list_memories', 'update_memory', 'add_memory', 'replace_memory_content', 'delete_memory', 'recall_memories'],
-    images: ['generate_image', 'edit_image'],
-    code: ['execute_code'],
-    notes: ['search_notes', 'view_note', 'write_note', 'replace_note_content'],
-    chats: ['search_chats', 'view_chat'],
+    images: ['generate_image', 'generate_video', 'render_visualization', 'edit_image'],
+    code: ['execute_code', 'run_program'],
+    notes: ['search_notes', 'view_note', 'manage_note', 'write_note', 'replace_note_content'],
+    chats: ['search_chats', 'view_chat', 'search_users'],
     channels: ['search_channels', 'search_channel_messages', 'view_channel_thread', 'view_channel_message'],
     skills: ['view_skill', 'read_skill_file', 'grep_skill_files', 'update_skill_files', 'create_skill', 'list_available_skills'],
-    agents: ['delegate_task', 'timer'],
+    agents: ['delegate_task', 'send_message', 'timer'],
     ask: ['ask_user'],
-    tasks: ['create_tasks', 'update_task'],
-    automations: ['create_automation', 'update_automation', 'list_automations', 'toggle_automation', 'delete_automation'],
-    calendar: ['search_calendar_events', 'create_calendar_event', 'update_calendar_event', 'delete_calendar_event'],
+    tasks: ['write_todos', 'manage_task', 'search_tasks', 'create_tasks', 'update_task', 'create_todos', 'update_todo', 'get_task', 'create_task'],
+    automations: ['manage_automation', 'list_automations', 'create_automation', 'update_automation', 'toggle_automation', 'delete_automation'],
+    calendar: ['search_calendar_events', 'list_calendars', 'manage_calendar_event', 'create_calendar_event', 'update_calendar_event', 'delete_calendar_event'],
     notify: ['notify'],
-    make_tools: ['create_tool']
+    make_tools: ['create_tool', 'search_tools', 'manage_model']
   };
   const BUILTIN_BY_NAME = new Map();
   for (const [category, names] of Object.entries(BUILTIN_TOOLS)) for (const name of names) if (!BUILTIN_BY_NAME.has(name)) BUILTIN_BY_NAME.set(name, category);
