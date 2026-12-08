@@ -3,7 +3,7 @@ title: Secure Dynamic Onboarding Rich UI
 author: CallSohail
 author_url: https://github.com/CallSohail/openwebu-work
 funding_url: https://github.com/CallSohail/openwebu-work
-version: 9.3.0
+version: 9.3.1
 required_open_webui_version: 0.11.3
 description: Multilingual, role-aware interactive onboarding guide and tutorial for Open WebUI. Delivered once per user (new sign-ups, first login, or pushed to everyone), updated in place when content or permissions change, and never shows a feature the user is not allowed to use.
 """
@@ -1345,13 +1345,14 @@ class Event:
             if not self.valves.enabled:
                 return
 
-            if __event_name__ in ("auth.signup", "user.created"):
+            # auth.signup/auth.login: names before Open WebUI 0.14.0.
+            if __event_name__ in ("auth.signed_up", "auth.signup", "user.created"):
                 user_id = self._user_id_from_event(__event_name__, event)
                 if user_id and self.valves.create_on_signup and await self._allowed_target(user_id):
                     await self._ensure_guide(user_id, __app__, __request__, source=__event_name__, allow_create=True, assign_group=True)
                 return
 
-            if __event_name__ == "auth.login":
+            if __event_name__ in ("auth.logged_in", "auth.login"):
                 user_id = self._user_id_from_event(__event_name__, event)
                 if user_id and await self._allowed_target(user_id):
                     await self._handle_login(user_id, __app__, __request__)
@@ -2125,7 +2126,7 @@ class Event:
     @staticmethod
     def _user_id_from_event(event_name: str, event: dict) -> Optional[str]:
         actor = event.get("actor") if isinstance(event, dict) else None
-        if event_name in ("auth.signup", "auth.login") and isinstance(actor, dict) and actor.get("id"):
+        if event_name in ("auth.signed_up", "auth.logged_in", "auth.signup", "auth.login") and isinstance(actor, dict) and actor.get("id"):
             return str(actor["id"])
         for key in ("subject", "data", "user", "object", "actor"):
             value = event.get(key) if isinstance(event, dict) else None

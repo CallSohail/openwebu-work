@@ -33,7 +33,7 @@ SOURCE = SOURCE_PATH.read_text(encoding="utf-8")
 PROTOCOL_BLOCKS = {
     "# Live reload broadcast": (
         "# =========================== end live reload block =========================",
-        "fea3dadb266175baf8ae83d3f330fb72311d09971bb08f245e1304431f45db39",
+        "59245cb7f59b8846f93abd0659eba3e729cfa2a0e9378fb930489615d8867fb8",
     ),
     "# Shared static-asset registry": (
         "# =========================== end shared asset block ========================",

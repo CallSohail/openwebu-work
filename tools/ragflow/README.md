@@ -1,7 +1,7 @@
 # RAGFlow Advanced Connector
 
 **Type:** Tool  
-**Version:** 3.0.0  
+**Version:** 3.0.1  
 **Requires:** `requests`, `pydantic`, and a reachable RAGFlow server  
 **Tags:** `tool`, `rag`, `ragflow`, `retrieval`, `knowledge-base`
 

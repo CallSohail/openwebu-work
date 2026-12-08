@@ -2,7 +2,7 @@
 
 Mods let people add small features to Open WebUI without asking an administrator for a new plugin: a word counter, a study timer, `/` commands, bookmarks, a reading theme. Type `/mod` and what you want in the message box, press Enter, and a model writes it. Mods checks the code, test-runs it and has the model fix what fails; you see what it will be allowed to do, try it, and install it. Each mod runs in its own sandbox and can only do what you allowed.
 
-Version v1.0.0. Event Function. Requires Open WebUI v0.13.0 or later; tested in a browser on v0.13.0 and v0.13.3.
+Version v1.0.1. Event Function. Requires Open WebUI v0.13.0 or later; tested in a browser on v0.13.0 and v0.13.3.
 
 | Type `/mod` | Press Enter: it is written and checked | Review, try, install |
 | --- | --- | --- |

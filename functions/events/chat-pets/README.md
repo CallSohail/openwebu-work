@@ -2,7 +2,7 @@
 
 A small companion that lives on Open WebUI's message box, the way ChatGPT's pets do. Each person picks one of six animals or makes their own. The pet watches while you type, follows what the AI is doing (searching the web, reading documents, writing a note, running code, drawing an image, calling a skill or a tool), says in plain words what went wrong when something fails, and tells you when an automation ran, a meeting is near or an answer is ready in another chat. Administrators choose who gets a pet, by role, group or person.
 
-Version v2.0.0. Event Function. Requires Open WebUI v0.13.0 or later; tested in a browser on v0.13.5.
+Version v2.0.1. Event Function. Requires Open WebUI v0.13.0 or later; tested in a browser on v0.13.5.
 
 | Choose your pet | On the message box | Its menu |
 | --- | --- | --- |

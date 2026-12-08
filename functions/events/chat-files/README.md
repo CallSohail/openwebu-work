@@ -2,7 +2,7 @@
 
 Documents, spreadsheets and other files end up scattered through long chats, and Open WebUI has no single place to find them again. Chat Files adds a **Files** tab beside the chat: every file in the current chat, every file in your account, with previews, search, rename, delete and zip.
 
-Version v2.0.0. Event Function. Requires Open WebUI v0.13.0 or later, the release that added the Tabs panel; tested in a browser on v0.13.0 and v0.13.3.
+Version v2.0.1. Event Function. Requires Open WebUI v0.13.0 or later, the release that added the Tabs panel; tested in a browser on v0.13.0 and v0.13.3.
 
 It is a companion to [Chat Gallery](../chat-gallery/), built the same way. Gallery shows images; Files shows everything else. Install either or both.
 

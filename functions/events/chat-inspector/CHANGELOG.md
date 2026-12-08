@@ -5,6 +5,13 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 Released as `chat-inspector-v<version>`. See [RELEASING.md](../../../RELEASING.md) for the release process.
 
+## [1.2.1] - 2026-12-08
+
+### Fixed
+
+- **Open WebUI 0.14.0.** Switching the function off reaches every container again. 0.14.0 renamed the events `function.disable_started` and `function.enable_started` to `function.disabling` and `function.enabling`. The live reload block now follows Classic298's Shared Assets Protocol at commit df63df1, which accepts both names and also passes saved code on to the other containers. Older Open WebUI versions keep working.
+- **Renamed built-in tools.** Calls to Open WebUI 0.14.0's tools are sorted into the right group: `manage_note` (Notes), `write_todos`, `manage_task` and `search_tasks` (Tasks), `manage_automation` (Automations), `manage_calendar_event` and `list_calendars` (Calendar), `run_program` (Code), `generate_video` and `render_visualization` (Images), `send_message` (Sub-agents), `search_users` (Past chats), `search_tools` and `manage_model` (Tool builder). The old names stay, so chats saved before the upgrade still sort.
+
 ## [1.2.0] - 2026-11-12
 
 ### Added

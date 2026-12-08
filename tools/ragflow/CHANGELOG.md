@@ -5,6 +5,13 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 Released as `ragflow-v<version>`. See [RELEASING.md](../../RELEASING.md) for the release process.
 
+## [3.0.1] - 2026-12-08
+
+### Fixed
+
+- **Open WebUI 0.14.0.** The Tool loads again. 0.14.0 requires Tool methods to be `async def`, and could not convert this one on its own because `search_specific_documents` calls `retrieve_from_ragflow`. All six methods are now async, and their RAGFlow HTTP requests run in a worker thread so a slow RAGFlow server no longer holds up other chats.
+- `search_specific_documents` always answered with an error (`name '_Tools__user' is not defined`); it now passes the person's settings on to the search.
+
 ## [3.0.0] - 2026-08-26
 
 First version published in this repository, as a portable Tool with no deployment-specific configuration in source.

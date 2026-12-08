@@ -2,7 +2,7 @@
 
 How full is this chat? Chat Inspector adds **Context** to the chat's **⋯** menu. It opens a pop-up that shows how much of the model's context window the chat uses, the way Claude does: a grid of squares, one per percent, coloured by what fills them, and a breakdown of each part. It also lists every tool the chat called, the way Claude shows what it used: MCP tools, workspace tools, tool servers and each built-in tool, with web searches, pages read, sources, code runs and images, how each call went and how long it took.
 
-Version v1.2.0. Event Function. Requires Open WebUI v0.13.0 or later, the release that added the Tabs panel; tested in a browser on v0.13.0 and v0.13.3.
+Version v1.2.1. Event Function. Requires Open WebUI v0.13.0 or later, the release that added the Tabs panel; tested in a browser on v0.13.0 and v0.13.3.
 
 It is a companion to [Chat Gallery](../chat-gallery/), [Chat Files](../chat-files/) and [Artifacts](../chat-artifacts/), built the same way.
 

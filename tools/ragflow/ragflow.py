@@ -2,13 +2,14 @@
 title: RAGFlow Advanced Connector v3.0
 author: Muhammad Sohail
 description: Production-ready RAG retrieval with knowledge graph, advanced search, multi-query strategies, and intelligent result processing for OpenWebUI.
-version: 3.0.0
+version: 3.0.1
 requirements: requests, pydantic
 license: MIT
 """
 
 from __future__ import annotations
 from typing import Optional, List, Dict, Any, Literal
+import asyncio
 import requests
 import json
 from pydantic import BaseModel, Field
@@ -464,7 +465,7 @@ class Tools:
 
     # ========== Public Tool Methods ==========
 
-    def list_available_datasets(self, include_statistics: bool = False) -> str:
+    async def list_available_datasets(self, include_statistics: bool = False) -> str:
         """
         Lists all datasets available in your RAGFlow instance with optional statistics.
 
@@ -475,7 +476,7 @@ class Tools:
             Formatted list of datasets with their information
         """
         try:
-            datasets = self._fetch_available_datasets(
+            datasets = await asyncio.to_thread(self._fetch_available_datasets,
                 force_refresh=True, include_stats=include_statistics
             )
 
@@ -519,7 +520,7 @@ class Tools:
         except Exception as e:
             return f"❌ **Error fetching datasets**: {str(e)}"
 
-    def list_rerank_models(self) -> str:
+    async def list_rerank_models(self) -> str:
         """
         Lists available reranking models that can be used for improved retrieval.
 
@@ -527,7 +528,7 @@ class Tools:
             Formatted list of reranking models
         """
         try:
-            models = self._fetch_rerank_models()
+            models = await asyncio.to_thread(self._fetch_rerank_models)
 
             if not models:
                 return "⚠️ **No reranking models found.**"
@@ -547,7 +548,7 @@ class Tools:
         except Exception as e:
             return f"❌ **Error fetching rerank models**: {str(e)}"
 
-    def retrieve_from_ragflow(
+    async def retrieve_from_ragflow(
         self,
         question: str,
         dataset_ids: Optional[List[str]] = None,
@@ -588,12 +589,12 @@ class Tools:
 
         try:
             # Get effective parameters
-            effective_dataset_ids = self._get_effective_dataset_ids(
+            effective_dataset_ids = await asyncio.to_thread(self._get_effective_dataset_ids,
                 dataset_ids, __user__
             )
 
             if not effective_dataset_ids and not document_ids:
-                datasets_info = self._fetch_available_datasets()
+                datasets_info = await asyncio.to_thread(self._fetch_available_datasets)
                 if datasets_info:
                     return (
                         f"⚠️ **No datasets selected for search.**\n\n"
@@ -660,7 +661,7 @@ class Tools:
             }
 
             # Execute retrieval
-            data = self._execute_retrieval_request(payload)
+            data = await asyncio.to_thread(self._execute_retrieval_request, payload)
 
             # Format and return output
             return self._format_clean_output(
@@ -674,7 +675,7 @@ class Tools:
         except Exception as e:
             return f"❌ **Error during retrieval**: {str(e)}"
 
-    def retrieve_with_multi_query(
+    async def retrieve_with_multi_query(
         self,
         question: str,
         num_variations: Optional[int] = None,
@@ -724,7 +725,7 @@ class Tools:
 
         for query in expanded_queries:
             try:
-                effective_dataset_ids = self._get_effective_dataset_ids(
+                effective_dataset_ids = await asyncio.to_thread(self._get_effective_dataset_ids,
                     dataset_ids, __user__
                 )
                 user_overrides = self._get_user_overrides(__user__)
@@ -743,7 +744,7 @@ class Tools:
                     "cross_languages": self.valves.cross_languages,
                 }
 
-                data = self._execute_retrieval_request(payload)
+                data = await asyncio.to_thread(self._execute_retrieval_request, payload)
 
                 all_chunks.extend(data.get("chunks", []))
                 for agg in data.get("doc_aggs", []):
@@ -784,7 +785,7 @@ class Tools:
             retrieval_metadata=retrieval_metadata,
         )
 
-    def search_specific_documents(
+    async def search_specific_documents(
         self,
         question: str,
         document_names: List[str],
@@ -805,7 +806,7 @@ class Tools:
             return "❌ **Error**: Please specify at least one document name."
 
         try:
-            dataset_ids = self._get_effective_dataset_ids(None, __user__)
+            dataset_ids = await asyncio.to_thread(self._get_effective_dataset_ids, None, __user__)
 
             if not dataset_ids:
                 return "❌ **Error**: No datasets available to search for documents."
@@ -817,7 +818,7 @@ class Tools:
                 url = f"{base}/api/v1/datasets/{ds_id}/documents"
                 params = {"page": 1, "page_size": 1024}
 
-                response = requests.get(
+                response = await asyncio.to_thread(requests.get,
                     url, headers=self._headers(), params=params, timeout=15
                 )
 
@@ -840,17 +841,17 @@ class Tools:
                     "Please check document names and try again."
                 )
 
-            return self.retrieve_from_ragflow(
+            return await self.retrieve_from_ragflow(
                 question=question,
                 document_ids=found_doc_ids,
                 dataset_ids=None,
-                __user__=__user,
+                __user__=__user__,
             )
 
         except Exception as e:
             return f"❌ **Error searching documents**: {str(e)}"
 
-    def get_dataset_knowledge_graph(
+    async def get_dataset_knowledge_graph(
         self, dataset_name: str, __user__: Optional[Dict[str, Any]] = None
     ) -> str:
         """
@@ -867,7 +868,7 @@ class Tools:
             Formatted knowledge graph information
         """
         try:
-            datasets = self._fetch_available_datasets()
+            datasets = await asyncio.to_thread(self._fetch_available_datasets)
 
             if dataset_name not in datasets:
                 return (
@@ -879,7 +880,7 @@ class Tools:
             base = self.valves.ragflow_base_url.rstrip("/")
             url = f"{base}/api/v1/datasets/{dataset_id}/knowledge_graph"
 
-            response = requests.get(url, headers=self._headers(), timeout=30)
+            response = await asyncio.to_thread(requests.get, url, headers=self._headers(), timeout=30)
 
             if response.status_code != 200:
                 return f"❌ **Error fetching knowledge graph**: HTTP {response.status_code}"
