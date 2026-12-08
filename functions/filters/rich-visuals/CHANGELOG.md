@@ -5,6 +5,17 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 Released as `rich-visuals-v<version>`. See [RELEASING.md](../../../RELEASING.md) for the release process.
 
+## [1.2.0] - 2026-12-08
+
+### Added
+
+- Visuals with Legacy function calling. Open WebUI offers no Visualization tool in Legacy mode, so the model is asked to write the visual in a ```visual block instead. The filter takes the block out of the streamed text, puts the icons in, and shows it inline as a message embed that follows the light or dark theme and sizes itself. Embeds added by other tools are kept, and the embeds are stored with the message. Answers that did not stream, and blocks cut off when an answer is stopped, are drawn too.
+- `legacy_visuals` valve (on by default) to turn this off.
+
+### Changed
+
+- The filter now sends one kind of event: the embed for a Legacy visual. With native Visualization it still emits nothing.
+
 ## [1.1.0] - 2026-11-17
 
 ### Fixed

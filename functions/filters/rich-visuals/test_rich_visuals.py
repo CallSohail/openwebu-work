@@ -99,17 +99,25 @@ def test_inlet_asks_for_a_visual_with_icons_when_visualization_is_on():
     assert "accent" not in system  # icons follow the text colour; colour is only for meaning
 
 
-def test_inlet_without_visualization_only_tidies_text():
+def test_inlet_without_visualization_only_tidies_text_when_legacy_visuals_are_off():
     f = rv.Filter()
+    f.valves.legacy_visuals = False
     b = run(f.inlet(body("What is the temperature in Paris this week?"), __metadata__=META, __model__=PLAIN_MODEL))
     system = system_of(b)
     assert "render_visualization" not in system and "[[icon" not in system and "Markdown" in system
 
 
-def test_legacy_function_calling_counts_as_no_visualization():
+def test_legacy_function_calling_asks_for_a_visual_block_instead_of_the_tool():
     f = rv.Filter()
     b = run(f.inlet(body("Compare Python and Java"), __metadata__={**META, "params": {"function_calling": "legacy"}}, __model__=VIZ_MODEL))
-    assert "render_visualization" not in system_of(b)
+    system = system_of(b)
+    assert "render_visualization" not in system and "```visual" in system and "[[icon:" in system
+
+
+def test_no_visual_block_outside_web_chats():
+    f = rv.Filter()
+    b = run(f.inlet(body("Compare Python and Java"), __metadata__={"message_id": "x"}, __model__=PLAIN_MODEL))
+    assert "```visual" not in system_of(b)
 
 
 def test_inlet_leaves_greetings_tasks_and_opted_out_people_untouched():
@@ -144,11 +152,20 @@ def test_skip_phrases_and_rich_text_only_setting():
     assert "render_visualization" not in system_of(b)
 
 
-def test_it_never_emits_events():
-    # No status lines, no messages: the hooks are not even given an event emitter
-    for name in ("inlet", "stream", "outlet"):
-        assert "__event_emitter__" not in inspect.signature(getattr(rv.Filter, name)).parameters
-    assert "event_emitter" not in (HERE / "rich_visuals.py").read_text()
+def test_it_emits_no_events_with_native_visualization():
+    # Native mode: no status lines, no messages, no embeds; only legacy visual blocks become embeds
+    f = armed_filter()
+    events = []
+
+    async def emit(e):
+        events.append(e)
+
+    html = json.dumps({"title": "Paris", "html": "[[icon:sun]] 18 °C"})
+    for chunk in chunks_for(html, [7] * 10):
+        run(f.stream(chunk, __metadata__=META, __event_emitter__=emit))
+    run(f.outlet({"messages": [{"role": "assistant", "content": "Mild."}]}, __metadata__=META, __event_emitter__=emit))
+    assert events == []
+    assert "__event_emitter__" not in inspect.signature(rv.Filter.inlet).parameters
 
 
 # ------------------------------------------------------------- streaming
@@ -463,5 +480,102 @@ def test_the_instructions_stay_small():
     b = run(f.inlet(body("Compare the iPhone 16 and the Pixel 9 on price, battery and camera"), __metadata__=META, __model__=VIZ_MODEL))
     added = system_of(b)
     assert len(added) < 1100, len(added)
-    plain = run(rv.Filter().inlet(body("Explain how DNS works"), __metadata__=META, __model__=PLAIN_MODEL))
+    plain = run(rv.Filter().inlet(body("Explain how DNS works"), __metadata__={"message_id": "x"}, __model__=PLAIN_MODEL))
     assert len(system_of(plain)) < 80
+    legacy = run(rv.Filter().inlet(body("Compare the iPhone 16 and the Pixel 9 on price"), __metadata__=META, __model__=PLAIN_MODEL))
+    assert len(system_of(legacy)) < 1400, len(system_of(legacy))
+
+
+# ------------------------------------------------------------- legacy function calling: ```visual blocks
+
+LEGACY_META = {**META, "params": {"function_calling": "legacy"}}
+
+
+def legacy_filter(text="Compare Python and Java"):
+    f = rv.Filter()
+    run(f.inlet(body(text), __metadata__=LEGACY_META, __model__=VIZ_MODEL))
+    return f
+
+
+def text_chunks(text, size):
+    chunks = [{"choices": [{"index": 0, "delta": {"content": text[i:i + size]}}]} for i in range(0, len(text), size)]
+    chunks.append({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+    return chunks
+
+
+def stream_legacy(f, chunks):
+    events, text = [], ""
+
+    async def emit(e):
+        events.append(e)
+
+    for chunk in chunks:
+        chunk = run(f.stream(chunk, __metadata__=LEGACY_META, __event_emitter__=emit))
+        for choice in chunk.get("choices", []):
+            text += choice.get("delta", {}).get("content") or ""
+    return text, events
+
+
+ANSWER = ("Python is easier to start with.\n\n```visual\n<!-- title: Python vs Java 🐍 -->\n"
+          "<div>[[icon:circle-check]] Simple syntax</div><script>let s = '[[icon:x]]';</script>\n```\n\nJava is faster at runtime. 🚀")
+
+
+@pytest.mark.parametrize("size", [1, 2, 3, 5, 9, 17, 400])
+def test_a_visual_block_becomes_one_inline_embed_whatever_the_chunking(size):
+    f = legacy_filter()
+    text, events = stream_legacy(f, text_chunks(ANSWER, size))
+    assert "```" not in text and "visual" not in text and "Simple syntax" not in text
+    assert text.startswith("Python is easier to start with.") and "Java is faster at runtime." in text and "🚀" not in text
+    assert len(events) == 1 and events[0]["type"] == "embeds"
+    (page,) = events[0]["data"]["embeds"]
+    assert "owui-icon-circle-check" in page and "Python vs Java" in page and "🐍" not in page
+    assert "let s = '';" in page  # tokens are removed from scripts, never turned into markup
+    assert "iframe:height" in page and page.startswith("<!DOCTYPE html>")
+
+
+def test_text_without_a_visual_block_passes_through():
+    f = legacy_filter()
+    answer = "Use ``inline`` code and a block:\n```python\nprint(1)\n```\nDone."
+    text, events = stream_legacy(f, text_chunks(answer, 3))
+    assert text == answer and events == []
+
+
+def test_two_blocks_give_two_embeds_and_keep_order():
+    f = legacy_filter()
+    answer = "A\n```visual\n<p>one</p>\n```\nB\n```visual\n<p>two</p>\n```\nC"
+    text, events = stream_legacy(f, text_chunks(answer, 4))
+    assert [t for t in text.split() if t] == ["A", "B", "C"]
+    embeds = events[-1]["data"]["embeds"]
+    assert len(embeds) == 2 and "one" in embeds[0] and "two" in embeds[1] and events[-1]["data"]["replace"] is True
+
+
+def test_an_unclosed_block_is_shown_when_the_answer_ends():
+    f = legacy_filter()
+    text, events = stream_legacy(f, text_chunks("Here.\n```visual\n<p>half", 5))
+    assert text.strip() == "Here." and "half" in events[-1]["data"]["embeds"][0]
+
+
+def test_a_whole_html_page_is_kept_and_given_the_height_script():
+    page = rv.build_embed("<!doctype html><html><body><p>[[icon:sun]] hi</p></body></html>", True, "rv-x")
+    assert page.startswith("<!doctype html>") and "owui-icon-sun" in page and page.index("iframe:height") < page.index("</body>")
+
+
+def test_outlet_renders_blocks_of_answers_that_did_not_stream():
+    f = legacy_filter()
+    events = []
+
+    async def emit(e):
+        events.append(e)
+
+    b = {"messages": [{"role": "assistant", "content": "Intro\n```visual\n<p>[[icon:sun]] x</p>\n```\nEnd"}]}
+    run(f.outlet(b, __metadata__=LEGACY_META, __event_emitter__=emit))
+    msg = b["messages"][-1]
+    assert "```" not in msg["content"] and "Intro" in msg["content"] and "End" in msg["content"]
+    assert len(msg["embeds"]) == 1 and "owui-icon-sun" in msg["embeds"][0] and events
+
+
+def test_legacy_visuals_respect_rich_text_only():
+    f = rv.Filter()
+    f.valves.visuals = "rich_text_only"
+    b = run(f.inlet(body("Compare Python and Java"), __metadata__=LEGACY_META, __model__=VIZ_MODEL))
+    assert "```visual" not in system_of(b)

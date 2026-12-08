@@ -1,23 +1,28 @@
 """
 title: Rich Visuals
 author: Muhammad Sohail
-version: 1.1.0
+version: 1.2.0
 license: MIT
 required_open_webui_version: 0.13.4
-description: Real icons and better visuals for Open WebUI's built-in Visualization. On questions where a visual helps (weather, comparisons, trends, money, plans, processes, science), it asks the model for an inline visualization and lets it place real SVG icons with short tokens such as [[icon:thermometer]], which it turns into Lucide icons as the answer streams. Emojis become icons in visuals and are left out of text unless asked for. Greetings, thanks and small talk are left alone. It emits no status or events.
+description: Real icons and better visuals for Open WebUI's built-in Visualization. On questions where a visual helps (weather, comparisons, trends, money, plans, processes, science), it asks the model for an inline visualization and lets it place real SVG icons with short tokens such as [[icon:thermometer]], which it turns into Lucide icons as the answer streams. Emojis become icons in visuals and are left out of text unless asked for. With Legacy function calling, where Open WebUI offers no Visualization tool, the model writes the visual in a ```visual block and the filter shows it inline in the same way. Greetings, thanks and small talk are left alone.
 """
 
 # Icons: Lucide (https://lucide.dev), ISC License, Copyright (c) Lucide Icons and Contributors.
 # Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby
 # granted, provided that the above copyright notice and this permission notice appear in all copies.
 
+import asyncio
 import json
+import logging
 import re
 import time
 import unicodedata
+import uuid
 from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
+
+log = logging.getLogger("rich_visuals")
 
 # name -> the icon's SVG children, with single-quoted attributes so the markup can sit inside a JSON string
 ICONS: dict[str, str] = {
@@ -623,6 +628,65 @@ TEXT_ONLY_RULES = """Answer in clear Markdown."""
 
 NO_EMOJI_RULE = """No emojis."""
 
+# Legacy function calling: Open WebUI offers no render_visualization, so the model writes the visual as a fenced block
+# and the filter shows it inline (as a message embed, the way a tool's HTMLResponse is shown)
+LEGACY_FORMAT = """Write the visual as a fenced block: a line ```visual, then <!-- title: Short title -->, then compact self-contained HTML (inline CSS and SVG; scripts allowed; no external files, fonts or network), then a line ```. It is shown inline as a visual; never mention the block or its format."""
+
+LEGACY_VISUAL_RULES = """A visual helps here: write one visual block (key figures, a chart, steps or a table), compact and flat, and keep the explanation in your message, outside the block. """ + LEGACY_FORMAT
+
+LEGACY_RICH_RULES = """Answer in clear Markdown. Add one visual block only if a chart, comparison or calculation clearly helps. """ + LEGACY_FORMAT
+
+VISUAL_OPEN_RE = re.compile(r"```[ \t]*visual\b[^\n]*\n")
+VISUAL_CLOSE_RE = re.compile(r"\n[ \t]*```(?!`)")
+VISUAL_BLOCK_RE = re.compile(r"```[ \t]*visual\b[^\n]*\n([\s\S]*?)(?:\n[ \t]*```(?!`)|$)")
+VISUAL_PARTIAL_OPEN_RE = re.compile(r"```[ \t]*(?:v(?:i(?:s(?:u(?:a(?:l[^\n]*)?)?)?)?)?)?")
+TITLE_RE = re.compile(r"^\s*<!--\s*title\s*:\s*([^>]{0,160}?)\s*-->\s*", re.I)
+FULL_DOC_RE = re.compile(r"<!doctype|<html\b", re.I)
+
+# Height goes to Open WebUI (the embed has an opaque origin); the theme follows Open WebUI's page when it can be read, else the system
+EMBED_SCRIPT = (
+    "<script>(function(){try{var d=parent.document.documentElement;if(d.classList.contains('dark'))document.documentElement.classList.add('dark');"
+    "else document.documentElement.classList.add('light')}catch(e){}function h(){parent.postMessage({type:'iframe:height',"
+    "height:Math.ceil(document.documentElement.getBoundingClientRect().height)},'*')}"
+    "if(window.ResizeObserver)new ResizeObserver(h).observe(document.documentElement);addEventListener('load',h);h()})()</script>"
+)
+EMBED_STYLE = (
+    "<style>:root{--rv-fg:#1f2328;--rv-muted:#59636e;--rv-card:#f6f8fa;--rv-line:#d1d9e0}"
+    "@media (prefers-color-scheme:dark){:root:not(.light){--rv-fg:#e6edf3;--rv-muted:#9198a1;--rv-card:#161b22;--rv-line:#30363d}}"
+    ":root.dark{--rv-fg:#e6edf3;--rv-muted:#9198a1;--rv-card:#161b22;--rv-line:#30363d}"
+    "*{box-sizing:border-box}html,body{background:transparent}body{margin:0;padding:4px 2px 8px;color:var(--rv-fg);"
+    "font:14px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;overflow-wrap:anywhere}"
+    ".rv-title{margin:0 0 10px;font-size:15px;font-weight:600}img,svg,canvas,video{max-width:100%}"
+    "table{border-collapse:collapse}</style>"
+)
+EMBED_PAGE = (
+    "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+    "<title>__TITLE__</title>" + EMBED_STYLE + "</head><body data-rich-visuals='__OWNER__'>__HEADING____HTML__" + EMBED_SCRIPT + "</body></html>"
+)
+
+
+def _escape(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "&#39;").replace('"', "&quot;")
+
+
+def build_embed(block: str, emoji_icons: bool, owner: str) -> str:
+    """A legacy visual block as a whole HTML page for a message embed: icons in, a title, the theme, and height messages."""
+    title = ""
+    match = TITLE_RE.match(block)
+    if match:
+        title = TOKEN_RE.sub("", match.group(1))
+        title = strip_emojis(title).strip() if emoji_icons else title.strip()
+        block = block[match.end():]
+    html = transform_html(block.strip(), emoji_icons)
+    if FULL_DOC_RE.search(html):
+        # The model wrote a whole page: keep it, and add what the embed needs
+        extra = EMBED_SCRIPT + "<span hidden data-rich-visuals='" + owner + "'></span>"
+        cut = html.lower().rfind("</body>")
+        return html[:cut] + extra + html[cut:] if cut != -1 else html + extra
+    heading = "<h2 class='rv-title'>" + _escape(title) + "</h2>" if title else ""
+    return (EMBED_PAGE.replace("__TITLE__", _escape(title or "Visual")).replace("__OWNER__", owner)
+            .replace("__HEADING__", heading).replace("__HTML__", html))
+
 
 class Filter:
     class Valves(BaseModel):
@@ -640,6 +704,10 @@ class Filter:
         skip_phrases: str = Field(
             default="",
             description="Extra messages to leave alone, separated by commas (for example a team's own greeting). Compared without case or accents.",
+        )
+        legacy_visuals: bool = Field(
+            default=True,
+            description="When Visualization is not available (Legacy function calling, or Visualizations off for the model), the model writes the visual in a ```visual block and the filter shows it inline, with the same icons.",
         )
 
     class UserValves(BaseModel):
@@ -691,6 +759,11 @@ class Filter:
         params = (metadata or {}).get("params") or {}
         if params.get("function_calling") == "legacy":
             return False
+        return bool((metadata or {}).get("session_id")) or bool((metadata or {}).get("chat_id"))
+
+    @staticmethod
+    def _web_chat(metadata: Optional[dict]) -> bool:
+        """Embeds are shown only in chats from the web page."""
         return bool((metadata or {}).get("session_id")) or bool((metadata or {}).get("chat_id"))
 
     @staticmethod
@@ -783,6 +856,76 @@ class Filter:
             return rest
         return self._clean_text(state, slot, rest)
 
+    # ---------------------------------------------------------- legacy visual blocks, as they stream
+
+    @staticmethod
+    def _feed_fence(state: dict, slot: str, chunk: str, finished: bool) -> tuple[str, list[str]]:
+        """Take ```visual blocks out of the text. Returns the text to show and the blocks that closed (or ended with the answer)."""
+        fence = state["fences"].setdefault(slot, {"buf": "", "capture": False})
+        buf = fence["buf"] + chunk
+        out: list[str] = []
+        blocks: list[str] = []
+        while True:
+            if not fence["capture"]:
+                match = VISUAL_OPEN_RE.search(buf)
+                if match:
+                    out.append(buf[: match.start()])
+                    buf = buf[match.end():]
+                    fence["capture"] = True
+                    continue
+                cut = len(buf)
+                if not finished:
+                    # Hold back what may become an opening fence in the next chunk: "`", "``", "```vis", "```visual title"
+                    start = buf.rfind("```")
+                    if start != -1 and VISUAL_PARTIAL_OPEN_RE.fullmatch(buf[start:]):
+                        cut = start
+                    else:
+                        cut = len(buf.rstrip("`"))
+                out.append(buf[:cut])
+                buf = buf[cut:]
+                break
+            match = VISUAL_CLOSE_RE.search(buf)
+            if match:
+                blocks.append(buf[: match.start()])
+                buf = buf[match.end():].lstrip(" \t")
+                fence["capture"] = False
+                continue
+            if len(buf) > MAX_ARGUMENTS:
+                # Far too large for a visual: give it back as an ordinary code block
+                out.append("```html\n" + buf)
+                buf, fence["capture"] = "", False
+                break
+            if finished and buf.strip():
+                blocks.append(buf)  # the answer ended inside the block: show what arrived
+                buf = ""
+            break
+        fence["buf"] = buf
+        return "".join(out), blocks
+
+    async def _publish(self, state: dict, blocks: list[str], metadata: Optional[dict], emitter: Any) -> None:
+        """Show legacy visual blocks as message embeds, keeping embeds that other tools already added."""
+        new = [build_embed(b, state["emoji_icons"], state["owner"]) for b in blocks if b.strip()]
+        if not new:
+            return
+        state["embeds"] += new
+        if not emitter:
+            return
+        metadata = metadata or {}
+        existing: list = []
+        try:
+            from open_webui.models.chats import Chats  # available inside Open WebUI only
+
+            got = Chats.get_message_metadata(metadata.get("chat_id"), metadata.get("message_id"), "embeds")
+            got = await got if asyncio.iscoroutine(got) else got
+            if isinstance(got, list):
+                existing = [e for e in got if isinstance(e, str) and state["owner"] not in e]
+        except Exception as exc:  # outside Open WebUI, temporary chats or API differences
+            log.debug("existing embeds unavailable: %s", exc)
+        try:
+            await emitter({"type": "embeds", "data": {"embeds": existing + state["embeds"], "replace": True}})
+        except Exception as exc:
+            log.warning("embed emit failed: %s", exc)
+
     # ---------------------------------------------------------- the visual's tool call
 
     def _feed_call(self, state: dict, slot: str, function: dict) -> None:
@@ -863,13 +1006,18 @@ class Filter:
             return body
         setting = self.valves.visuals if user_valves.visuals == "default" else user_valves.visuals
         can_visualize = self._visualization_available(__model__, metadata) and setting != "rich_text_only"
+        legacy = (not can_visualize and setting != "rich_text_only" and self.valves.legacy_visuals
+                  and self._web_chat(metadata) and bool(self._key(metadata)))
         mode = decision["mode"]
-        if setting == "prefer" and can_visualize:
+        if setting == "prefer" and (can_visualize or legacy):
             mode = "visual"
         keep_emojis = self.valves.emojis == "keep" or decision["emoji"]
         parts: list[str] = []
-        if can_visualize:
-            parts.append(VISUAL_RULES if mode == "visual" else RICH_RULES)
+        if can_visualize or legacy:
+            if legacy:
+                parts.append(LEGACY_VISUAL_RULES if mode == "visual" else LEGACY_RICH_RULES)
+            else:
+                parts.append(VISUAL_RULES if mode == "visual" else RICH_RULES)
             names = decision["icons"][: self.valves.icons_per_answer]
             parts.append(ICON_RULES.format(names=", ".join(names)))
         else:
@@ -887,14 +1035,23 @@ class Filter:
                 "in_code": False,
                 "strip_emojis": not keep_emojis,
                 "emoji_icons": not keep_emojis,
+                "legacy": legacy,
+                "fences": {},
+                "embeds": [],
+                "owner": "rv-" + uuid.uuid4().hex[:16],
             }
         return body
 
-    async def stream(self, event: dict, __metadata__: Optional[dict] = None) -> dict:
+    async def stream(self, event: dict, __metadata__: Optional[dict] = None, __event_emitter__: Any = None) -> dict:
         key = self._key(__metadata__)
         state = self._streams.get(key) if key else None
         if not state or not isinstance(event, dict):
             return event
+        if state.get("legacy"):
+            try:
+                await self._legacy_event(state, event, __metadata__, __event_emitter__)
+            except Exception:
+                log.exception("legacy visual failed")
         try:
             # Chat Completions chunks (Open WebUI turns Responses API streams into these before filters see them)
             for c_index, choice in enumerate(event.get("choices") or []):
@@ -927,7 +1084,29 @@ class Filter:
         state["at"] = time.monotonic()
         return event
 
-    async def outlet(self, body: dict, __metadata__: Optional[dict] = None) -> dict:
+    async def _legacy_event(self, state: dict, event: dict, metadata: Optional[dict], emitter: Any) -> None:
+        """Take ```visual blocks out of the streamed text before anything else sees it, and show each as an embed."""
+        blocks: list[str] = []
+        for c_index, choice in enumerate(event.get("choices") or []):
+            if not isinstance(choice, dict):
+                continue
+            delta = choice.get("delta")
+            content = delta.get("content") if isinstance(delta, dict) else None
+            finished = bool(choice.get("finish_reason"))
+            if (isinstance(content, str) and content) or finished:
+                text, done = self._feed_fence(state, f"fence:{c_index}", content if isinstance(content, str) else "", finished)
+                blocks += done
+                if isinstance(delta, dict):
+                    delta["content"] = text
+                elif text:
+                    choice["delta"] = {"content": text}
+        etype = event.get("type")
+        if etype == "response.output_text.delta" and isinstance(event.get("delta"), str):
+            event["delta"], done = self._feed_fence(state, f"rfence:{event.get('item_id') or 0}", event["delta"], False)
+            blocks += done
+        await self._publish(state, blocks, metadata, emitter)
+
+    async def outlet(self, body: dict, __metadata__: Optional[dict] = None, __event_emitter__: Any = None) -> dict:
         key = self._key(__metadata__)
         state = self._streams.pop(key, None) if key else None
         if not state or not isinstance(body, dict):
@@ -938,6 +1117,18 @@ class Filter:
         last = messages[-1]
         if not isinstance(last, dict) or last.get("role") != "assistant" or not isinstance(last.get("content"), str):
             return body
+        if state.get("legacy"):
+            # Answers that did not stream, or a stream that ended without a finish signal: show the blocks left in the text
+            blocks: list[str] = []
+            for slot, fence in list(state["fences"].items()):
+                if fence["capture"] and fence["buf"].strip():
+                    blocks.append(fence["buf"])
+                fence["buf"], fence["capture"] = "", False
+            blocks += [m.group(1) for m in VISUAL_BLOCK_RE.finditer(last["content"])]
+            last["content"] = VISUAL_BLOCK_RE.sub("", last["content"]).strip()
+            await self._publish(state, blocks, __metadata__, __event_emitter__)
+            if state["embeds"] and "embeds" not in last:
+                last["embeds"] = list(state["embeds"])
         # Tidy the saved text: leftover tokens, and emojis outside code; tool-call blocks are left exactly as they are
         pieces = re.split(r"(<details\b[\s\S]*?</details>|```[\s\S]*?```)", last["content"])
         cleaned = []

@@ -25,7 +25,8 @@ Version v1.1.0. Filter Function. Requires Open WebUI v0.13.4 or later, the relea
 - **Looks natural.** Icons take the colour and size of the text next to them. The model is told to add colour only where it means something (danger in red, a warning in amber, a good result in green) and icons only where they help.
 - **Costs few tokens.** About 180 tokens are added when a visual is wanted, a few words otherwise, and nothing for small talk.
 - **Keeps emojis out of the text,** unless the person asks for emojis. Text can't show SVG icons, so there the emojis simply go, with the spacing tidied. Code blocks are never touched.
-- **Stays silent.** It emits no events: no status line, no "thinking", nothing extra in the chat. Its hooks aren't even given Open WebUI's event emitter.
+- **Works with Legacy function calling too.** In Legacy mode Open WebUI offers no Visualization tool. Rich Visuals then asks the model to write the visual in a ```` ```visual ```` block, takes the block out of the text as it streams, puts the icons in and shows it inline in the answer, as a message embed. See [Legacy function calling](#legacy-function-calling).
+- **Stays silent.** It emits no status line and no "thinking". The only event it ever sends is the embed for a Legacy visual.
 
 ## How it works
 
@@ -49,9 +50,27 @@ A Filter's `stream` hook sees every chunk from the model before Open WebUI proce
 1. Open **Admin Panel > Functions**, create a function and paste [`rich_visuals.py`](rich_visuals.py). Save and enable it.
 2. Make it global (the globe switch), or add it to the models that should use it.
 3. For each of those models, open **Workspace > Models**, edit the model, and under **Builtin Tools** turn on **Visualizations**. It is off by default.
-4. Keep the model's function calling on **Native** (the default). In *Legacy* mode Open WebUI offers no built-in tools, and Rich Visuals only tidies the text.
+4. Keep the model's function calling on **Native** (the default) for the built-in Visualization. With *Legacy* function calling, Rich Visuals draws the visuals itself; see below.
 
-Without step 3 the filter still keeps answers clean and emoji-free, but there are no visuals to put icons in.
+Without steps 3 and 4 the filter falls back to [Legacy visuals](#legacy-function-calling). Turn `legacy_visuals` off to keep text only.
+
+## Legacy function calling
+
+Some models work better with **Function Calling: Legacy**, and in Legacy mode Open WebUI offers no built-in tools, so there is no `render_visualization`. Rich Visuals gives those models the same result:
+
+1. **`inlet`** asks the model to write the visual as a fenced block, with the same icon tokens:
+
+   ````
+   ```visual
+   <!-- title: Wi-Fi access -->
+   <div>[[icon:wifi]] UEVE, EDUSPOT or EDUROAM</div>
+   ```
+   ````
+
+2. **`stream`** takes the block out of the text as it arrives, so the person never sees the HTML. When the block closes, the filter puts the icons in (scripts stay valid, as with the tool), wraps the HTML in a small page that follows the light or dark theme and reports its height, and shows it with an `embeds` event, the way Open WebUI shows a tool's `HTMLResponse`. Embeds that other tools added to the message are kept.
+3. **`outlet`** stores the embeds with the message so they survive a reload. It also draws blocks from answers that did not stream, or a block cut off when the answer was stopped.
+
+The model's own system prompt can stay as it is: if it says "call `render_visualization`", Rich Visuals' instructions, added after it, tell a Legacy model to write the block instead. Legacy visuals need a chat in the web page. Over the API there is no page to show an embed, so only the text is tidied.
 
 ## Settings
 
@@ -61,6 +80,7 @@ Without step 3 the filter still keeps answers clean and emoji-free, but there ar
 | `visuals` | `auto` | `auto` asks for a visual when the question benefits from one. `prefer` offers a visual on every substantive question. `rich_text_only` never asks for visuals and only tidies the text. |
 | `emojis` | `icons` | `icons`: emojis inside visuals become real icons, and emojis are left out of text unless the person asks for them. `keep`: leave emojis alone. |
 | `icons_per_answer` | 18 | How many icon names the model is offered for one answer, most relevant first (6 to 120). Each name costs about two tokens. |
+| `legacy_visuals` | on | When Visualization is not available (Legacy function calling, or Visualizations off for the model), the model writes the visual in a ```` ```visual ```` block and the filter shows it inline with the same icons. Off: text only. |
 | `skip_phrases` | empty | Extra messages to leave alone, comma separated, compared without case or accents (for example a team's own greeting). |
 | `priority` | 0 | Order among filters. |
 
