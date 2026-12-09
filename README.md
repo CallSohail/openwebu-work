@@ -1,8 +1,8 @@
 # Open WebUI Extensions
 
-Sixteen extensions for [Open WebUI](https://github.com/open-webui/open-webui), built for a university deployment and written so anyone can install them. Some change how answers look, some add whole new tabs and panels, and one lets people build small features for themselves by describing them.
+Seventeen extensions for [Open WebUI](https://github.com/open-webui/open-webui), built for a university deployment and written so anyone can install them. Some change how answers look, some add whole new tabs and panels, and one lets people build small features for themselves by describing them.
 
-Every extension but one is a single Python file you paste into Open WebUI; the Pronote MCP server runs as its own small service. Each folder has its own README, a changelog, tests, and a diagram of how it works. Read the code before you install anything: Open WebUI runs it on your server.
+Most extensions are a single Python file you paste into Open WebUI; the two MCP servers (Pronote and PRONOTE Campus) run as their own small services. Each folder has its own README, a changelog, tests, and a diagram of how it works. Read the code before you install anything: Open WebUI runs it on your server.
 
 ## What they look like
 
@@ -35,6 +35,7 @@ Event functions react to things that happen on the server: a sign-up, a login, a
 | [RAGFlow Advanced Connector](tools/ragflow/) | Tool | 3.0.1 | Retrieval from RAGFlow: datasets, multi-query search, document search and knowledge graphs, with sources. |
 | [Partage (Zimbra)](tools/partage-zimbra/) | Tool | 11.0.0 | Email, calendar, tasks and contacts in Zimbra / Partage: read, search, analyse, send (with chat files, send-later), filters, rooms, shared mailboxes, invitations and free-slot finding, with visual cards. Every send, delete or change asks the person first. |
 | [Pronote MCP](mcp-servers/pronote/) | MCP server | 1.0.0 | Pronote in the chat through Open WebUI 0.14 Connectors: people sign in with Pronote's own QR code (OAuth 2.1), then ask about their timetable, homework, grades, attendance and messages. Tools follow the Pronote role: student, parent, teacher or vie scolaire. |
+| [PRONOTE Campus MCP](mcp-servers/pronote-campus/) | MCP server | 1.0.0 | The university timetable (PRONOTE Campus, formerly HYPERPLANNING) in the chat through Open WebUI 0.14 Connectors: people sign in on the university CAS page and are sent back to Open WebUI, then ask about their classes, free slots and week. Set up for Université d'Évry Paris-Saclay. |
 | [Rich Responses](functions/filters/rich-responses/) | Filter | 1.0.1 | Works out what kind of answer is wanted (explain, compare, how-to, ...), asks the model for a matching structure, and adds icons to headings as they stream. |
 | [Rich Visuals](functions/filters/rich-visuals/) | Filter | 1.1.0 | Real icons in Open WebUI 0.13.4's built-in Visualization: the model places `[[icon:thermometer]]` tokens and the filter turns them, and any emojis, into SVG icons in the visual's text, never in its scripts. Greetings are left alone and it emits no events. |
 | [Study Mode](functions/filters/study-mode/) | Filter | 1.1.0 | Guided learning and Socratic tutoring, with interactive quizzes built from hidden data in the answer. |

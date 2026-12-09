@@ -1,0 +1,12 @@
+services:
+  campus-mcp:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - campus-mcp-data:/data
+    ports:
+      - "127.0.0.1:8000:8000"  # put an HTTPS reverse proxy in front
+
+volumes:
+  campus-mcp-data:

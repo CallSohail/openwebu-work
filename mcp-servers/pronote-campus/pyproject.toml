@@ -1,0 +1,29 @@
+[project]
+name = "campus-mcp"
+version = "1.0.0"
+description = "PRONOTE Campus (HYPERPLANNING) timetable MCP server for Open WebUI, with university CAS / OIDC sign-in."
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+  "mcp>=2.3,<3",
+  "httpx>=0.27",
+  "icalendar>=6",
+  "recurring-ical-events>=3",
+  "defusedxml>=0.7",
+  "cryptography>=42",
+  "uvicorn>=0.30",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "anyio>=4"]
+
+[project.scripts]
+campus-mcp = "campus_mcp.server:main"
+campus-mcp-check-service-web = "campus_mcp.check_service_web:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["campus_mcp"]

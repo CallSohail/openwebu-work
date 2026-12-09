@@ -39,3 +39,4 @@ node_modules/
 
 # Pronote MCP local data
 mcp-servers/pronote/data/
+mcp-servers/pronote-campus/data/

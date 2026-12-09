@@ -4,6 +4,10 @@ This repository contains independently versioned Open WebUI extensions. Plugin-s
 
 ## 2026-12-09
 
+### PRONOTE Campus MCP 1.0.0
+
+Adds an MCP server for PRONOTE Campus (formerly HYPERPLANNING) at universities (`mcp-servers/pronote-campus/`), set up for Université d'Évry Paris-Saclay and EveGPT. Open WebUI detects OAuth 2.1; turning the connector on sends people to the university CAS login page, and after it they come back to Open WebUI. The first time, they paste their PRONOTE Campus iCal link, which is checked and stored encrypted. Eight read tools cover the timetable, today, the next class, free slots and a week summary. A check script lists which HYPERPLANNING Service Web operations an instance offers, for a later version without the iCal step. 13 offline tests run against a simulated CAS, OIDC provider and HYPERPLANNING feed; the real university servers were not contacted.
+
 ### Pronote MCP 1.0.0
 
 Adds a Pronote MCP server for Open WebUI 0.14 Connectors (`mcp-servers/pronote/`). Open WebUI detects OAuth 2.1 and registers itself; when a person turns the connector on, they connect their Pronote on the server's sign-in page, either by pasting the QR code Pronote shows for its mobile app (no password ever reaches the server) or with a password used once to obtain an app token. Tools are filtered by Pronote role: students and parents (timetable, homework, grades, skills, attendance, report cards, news, menus, messages), teachers (timetable, messages) and vie scolaire staff (plus class lists). Sending messages and marking homework done are optional. Stored Pronote tokens are encrypted and rotated as Pronote requires. 17 offline tests replay Open WebUI 0.14.0's OAuth client; 4 live tests sign in to Index Éducation's demo as each role and call every read tool.
