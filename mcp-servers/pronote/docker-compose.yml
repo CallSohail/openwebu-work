@@ -1,0 +1,12 @@
+services:
+  pronote-mcp:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - pronote-mcp-data:/data
+    ports:
+      - "127.0.0.1:8000:8000"  # put an HTTPS reverse proxy in front
+
+volumes:
+  pronote-mcp-data:

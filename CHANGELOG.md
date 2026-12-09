@@ -2,6 +2,12 @@
 
 This repository contains independently versioned Open WebUI extensions. Plugin-specific release notes live next to each implementation when they need more detail.
 
+## 2026-12-09
+
+### Pronote MCP 1.0.0
+
+Adds a Pronote MCP server for Open WebUI 0.14 Connectors (`mcp-servers/pronote/`). Open WebUI detects OAuth 2.1 and registers itself; when a person turns the connector on, they connect their Pronote on the server's sign-in page, either by pasting the QR code Pronote shows for its mobile app (no password ever reaches the server) or with a password used once to obtain an app token. Tools are filtered by Pronote role: students and parents (timetable, homework, grades, skills, attendance, report cards, news, menus, messages), teachers (timetable, messages) and vie scolaire staff (plus class lists). Sending messages and marking homework done are optional. Stored Pronote tokens are encrypted and rotated as Pronote requires. 17 offline tests replay Open WebUI 0.14.0's OAuth client; 4 live tests sign in to Index Éducation's demo as each role and call every read tool.
+
 ## 2026-11-17
 
 ### Rich Visuals 1.1.0
