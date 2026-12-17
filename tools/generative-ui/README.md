@@ -86,6 +86,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the protocol, security model, researc
 
 ## Installation
 
+> **Open WebUI 0.14.0:** this Tool needs the **Tool Sandbox off** (Admin Settings > General > Tool Sandbox, or `ENABLE_TOOL_SANDBOX=false`, the default). With the sandbox on, saving it fails with "The tool sandbox cannot install packages" or an import error. See [Tool Sandbox](../../README.md#compatibility).
+
 **Streaming mode (recommended):**
 
 1. **Admin Panel > Functions > + (Create)**, paste the whole `generative_ui.py`, save. Open WebUI uses the file's `Filter` class.

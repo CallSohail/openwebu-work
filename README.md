@@ -153,6 +153,8 @@ Open the extension's README for its steps. In short: copy its `.py` file into Op
 | 0.11.1 or newer | Study Mode, Quick Actions |
 | No stated minimum | Rich Email Composer (needs Rich UI embeds), RAGFlow Advanced Connector |
 
+**Tool Sandbox (Open WebUI 0.14.0).** The Tools in this repository (Partage, RAGFlow, Generative UI, Rich Email Composer) need the **Tool Sandbox off**: Admin Settings > General > Tool Sandbox, or `ENABLE_TOOL_SANDBOX=false`, which is the default. The sandbox runs Tools in Monty, a restricted Python that cannot import `requests`, `threading`, `zoneinfo`, `email` or `gzip`, does not allow class inheritance, and starts afresh for each call. With it on, saving one of these Tools fails, for example with "The tool sandbox cannot install packages; remove `requirements` from the frontmatter." Removing that line does not help: the next error is an import or syntax one. The sandbox is a setting for the whole server and does not affect Functions (Filters, Actions, Events).
+
 ## Security
 
 Tools and Functions run Python on your Open WebUI server, so treat them as trusted server code and read them first. This repository never holds API keys, passwords, private endpoints, personal or institutional addresses, or user data. See [SECURITY.md](SECURITY.md) for the policy, and each README's security section for what the extension can reach.

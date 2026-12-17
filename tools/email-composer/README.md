@@ -36,6 +36,8 @@ The model calls `compose_email` with a draft. The Tool checks the addresses agai
 
 ## Installation
 
+> **Open WebUI 0.14.0:** this Tool needs the **Tool Sandbox off** (Admin Settings > General > Tool Sandbox, or `ENABLE_TOOL_SANDBOX=false`, the default). With the sandbox on, saving it fails with "The tool sandbox cannot install packages" or an import error. See [Tool Sandbox](../../README.md#compatibility).
+
 1. Open **Workspace > Tools** in Open WebUI.
 2. Create a new Tool.
 3. Copy the contents of [`email_composer.py`](email_composer.py) into the editor.

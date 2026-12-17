@@ -12,6 +12,8 @@ Tested against Open WebUI 0.13.5. It needs Open WebUI 0.13.0 or later, and only 
 
 ## Install
 
+> **Open WebUI 0.14.0:** this Tool needs the **Tool Sandbox off** (Admin Settings > General > Tool Sandbox, or `ENABLE_TOOL_SANDBOX=false`, the default). With the sandbox on, saving it fails with "The tool sandbox cannot install packages" or an import error. See [Tool Sandbox](../../README.md#compatibility).
+
 1. **Workspace → Tools → +**, paste `partage.py`, save.
 2. Open the tool's **Valves** (admin). Check `zimbra_server` and set the rest to match your policy (see below).
 3. Turn the tool on for the models that should have it. **Native** function calling works best: it lets the model chain calls, for example `search_contacts` then `compose_email`.

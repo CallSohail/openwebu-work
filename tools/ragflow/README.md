@@ -28,6 +28,8 @@ The model calls one of the connector's tools. The connector works out which data
 
 ## Installation
 
+> **Open WebUI 0.14.0:** this Tool needs the **Tool Sandbox off** (Admin Settings > General > Tool Sandbox, or `ENABLE_TOOL_SANDBOX=false`, the default). With the sandbox on, saving it fails with "The tool sandbox cannot install packages" or an import error. See [Tool Sandbox](../../README.md#compatibility).
+
 1. Open **Workspace > Tools** in Open WebUI.
 2. Create or import a Tool.
 3. Paste `ragflow.py`.
